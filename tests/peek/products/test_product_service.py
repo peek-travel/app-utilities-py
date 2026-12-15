@@ -15,7 +15,7 @@ from peek_app_utilities.internal.peek.products.product_service import (
     ProductService,
     ProductServiceOptions,
 )
-from peek_app_utilities.internal.sdk_headers import SDK_HEADER_VALUE
+from peek_app_utilities.internal.sdk_headers import SDK_HEADER_VALUE, SDK_QUERY_STRING
 from peek_app_utilities.logger import noop_logger
 from peek_app_utilities.models.peek.custom_question import CustomQuestion, CustomQuestionOption
 from peek_app_utilities.models.peek.pricing import PricingMoney
@@ -206,7 +206,7 @@ async def test_combines_activities_and_add_ons_paginating_item_options_across_pa
 
     # 1 activities call + 2 item-option pages.
     assert len(seen) == 3
-    assert str(seen[0].url) == f"{BASE}/sales"
+    assert str(seen[0].url) == f"{BASE}/sales?{SDK_QUERY_STRING}"
     headers = seen[0].headers
     assert headers["X-Peek-Auth"] == "Bearer tok-123"
     assert headers["pk-api-key"] == "gw-key"
@@ -310,7 +310,7 @@ async def test_raises_a_typed_peek_http_error_for_other_non_2xx_responses():
         await service.get_all_products()
     assert excinfo.value.status_code == 500
     assert excinfo.value.body == {"oops": True}
-    assert excinfo.value.url == f"{BASE}/sales"
+    assert excinfo.value.url == f"{BASE}/sales?{SDK_QUERY_STRING}"
 
 
 async def test_surfaces_the_http_status_for_a_non_json_error_page_instead_of_a_parse_error():

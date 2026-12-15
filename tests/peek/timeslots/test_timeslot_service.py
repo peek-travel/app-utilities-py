@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from peek_app_utilities.errors import InvalidInputError
 from peek_app_utilities.internal.peek.account_users.account_user_service import (
     AccountUserService,
 )
@@ -127,6 +128,22 @@ async def test_get_for_day_sets_has_bookings_false_for_without_bookings(gql):
 async def test_get_for_day_returns_an_empty_list_when_a_200_response_carries_no_data(gql):
     gql.queue_body({})
     assert await build_service(gql).get_for_day("act-1", "2026-01-02") == []
+
+
+async def test_get_for_day_rejects_a_malformed_date_before_any_request(gql):
+    with pytest.raises(InvalidInputError) as exc:
+        await build_service(gql).get_for_day("act-1", "not-a-date")
+    assert exc.value.code == "INVALID_DATE"
+    assert exc.value.field == "date"
+    assert gql.calls == []
+
+
+async def test_get_for_day_rejects_an_unknown_filter_before_any_request(gql):
+    with pytest.raises(InvalidInputError) as exc:
+        await build_service(gql).get_for_day("act-1", "2026-01-02", "bogus")  # type: ignore[arg-type]
+    assert exc.value.code == "INVALID_FILTER"
+    assert exc.value.field == "filter"
+    assert gql.calls == []
 
 
 # ─── get_by_id ────────────────────────────────────────────────────────────────

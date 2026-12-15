@@ -22,7 +22,9 @@ class ResourcePool:
     """A resource pool on a Peek Pro account."""
 
     id: str
-    """Unique identifier."""
+    """Unique identifier (gateway UUID)."""
+    legacy_id: str | None
+    """An alternative identifier for the pool, or ``None``."""
     name: str
     """Display name."""
     image_url: str | None

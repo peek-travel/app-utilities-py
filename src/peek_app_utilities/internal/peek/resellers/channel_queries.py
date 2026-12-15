@@ -15,6 +15,7 @@ CHANNELS_QUERY: Final = """
       agents(first: $first) {
         edges {
           node {
+            id
             email
             name
             internalNotes
@@ -36,6 +37,7 @@ CHANNELS_QUERY: Final = """
 class AgentNode(TypedDict, total=False):
     """A single agent node."""
 
+    id: str
     email: str | None
     name: str
     internalNotes: str | None

@@ -29,7 +29,11 @@ from peek_app_utilities.internal.peek.resource_pools.resource_pool_service impor
 )
 from peek_app_utilities.internal.peek.reviews.review_service import ReviewService
 from peek_app_utilities.internal.peek.seatmaps.seatmap_service import SeatmapService
+from peek_app_utilities.internal.peek.standalone_addon_sales.standalone_addon_sales_service import (
+    StandaloneAddOnSalesService,
+)
 from peek_app_utilities.internal.peek.timeslots.timeslot_service import TimeslotService
+from peek_app_utilities.internal.sdk_headers import SDK_QUERY_STRING
 from peek_app_utilities.peek_access_service import PeekAccessService, PeekAccessServiceConfig
 from tests.conftest import RecordingLogger, json_response, mock_http_client
 
@@ -161,6 +165,7 @@ def test_raises_when_mode_is_missing_or_invalid(mode: object):
         ("get_review_service", ReviewService),
         ("get_custom_question_service", CustomQuestionService),
         ("get_seatmap_service", SeatmapService),
+        ("get_standalone_addon_sales_service", StandaloneAddOnSalesService),
     ],
 )
 def test_accessors_return_the_service_and_memoize_the_instance(accessor: str, cls: type):
@@ -187,7 +192,10 @@ async def test_wires_the_default_endpoint_and_a_minted_bearer_token():
     async with PeekAccessService(config(http_client=client)) as peek:
         await peek.get_product_service().get_all_products()
 
-    assert str(calls[0].url) == "https://apps.peekapis.com/backoffice-gql/app-1/sales"
+    assert (
+        str(calls[0].url)
+        == f"https://apps.peekapis.com/backoffice-gql/app-1/sales?{SDK_QUERY_STRING}"
+    )
     assert calls[0].headers["X-Peek-Auth"].startswith("Bearer ")
     assert calls[0].headers["pk-api-key"] == "gw-key"
 
@@ -208,7 +216,7 @@ async def test_forwards_configuration_overrides_to_the_transport_and_product_ser
     )
     await peek.get_product_service().get_all_products()
 
-    assert str(calls[0].url) == "https://custom.test/gql/app-1/sales"
+    assert str(calls[0].url) == f"https://custom.test/gql/app-1/sales?{SDK_QUERY_STRING}"
     assert logger.messages("info")
     item_call = next(c for c in calls if "itemOptions" in json.loads(c.content)["query"])
     assert json.loads(item_call.content)["variables"]["first"] == 7
@@ -333,8 +341,8 @@ async def test_v2_routes_through_the_slug_when_the_fallback_url_is_passed_as_api
         )
     )
     await peek.get_product_service().get_all_products()
-    assert (
-        str(calls[0].url) == "https://apps.peek.com/installations-api/app-1/peek_backoffice_api-v1"
+    assert str(calls[0].url) == (
+        f"https://apps.peek.com/installations-api/app-1/peek_backoffice_api-v1?{SDK_QUERY_STRING}"
     )
 
 
@@ -372,7 +380,7 @@ async def test_api_url_posts_to_the_base_with_the_peek_slug_appended(api_url: st
     client, calls = empty_products_client()
     peek = PeekAccessService(api_url_config(api_url, http_client=client))
     await peek.get_product_service().get_all_products()
-    assert str(calls[0].url) == RESOLVED_URL
+    assert str(calls[0].url) == f"{RESOLVED_URL}?{SDK_QUERY_STRING}"
     assert calls[0].headers["X-Peek-Auth"].startswith("Bearer ")
     assert "pk-api-key" not in calls[0].headers
 
@@ -394,7 +402,7 @@ async def test_api_url_takes_precedence_over_base_url_in_v1_mode_too():
         )
     )
     await peek.get_product_service().get_all_products()
-    assert str(calls[0].url) == RESOLVED_URL
+    assert str(calls[0].url) == f"{RESOLVED_URL}?{SDK_QUERY_STRING}"
 
 
 # ─── PII ─────────────────────────────────────────────────────────────────────

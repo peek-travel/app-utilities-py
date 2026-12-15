@@ -6,6 +6,10 @@ from __future__ import annotations
 
 from typing import Any, Final, TypedDict
 
+from peek_app_utilities.internal.peek.bookings.addon_queries import (
+    ADDON_ITEMS_FIELDS,
+    SalesAddonItemNode,
+)
 from peek_app_utilities.models.peek.booking import BookingSearchBy
 
 SEARCH_BY_PURCHASE_DATE: Final[BookingSearchBy] = "purchaseDate"
@@ -122,12 +126,13 @@ _BOOKING_QUESTION_ANSWERS_PII_FIELDS: Final = """questionAnswers {
 _BOOKING_PORTAL_URL_PII_FIELD: Final = "bookingPortalUrl"
 
 
-def build_booking_query_fields(full_customer_access: bool) -> str:
+def build_booking_query_fields(full_customer_access: bool, include_addons: bool = False) -> str:
     """Builds the booking selection. Without ``full_customer_access`` the
     primary-guest block, the customer booking-portal URL, and the custom question
     answers are omitted entirely (they come back absent → ``None``/empty in the
     converter). The operator-facing deep link, notes, money, and structural fields
-    always stay."""
+    always stay. When ``include_addons`` is set, the add-on ``items`` selection is
+    appended so the booking reads back with its add-ons embedded."""
     return f"""
   displayId
   id
@@ -221,6 +226,7 @@ def build_booking_query_fields(full_customer_access: bool) -> str:
       }}
     }}
   }}
+  {ADDON_ITEMS_FIELDS if include_addons else ""}
 """
 
 
@@ -258,16 +264,18 @@ def build_bookings_listing_query(
     include_guests: bool,
     include_price_breakdown: bool,
     full_customer_access: bool = True,
+    include_addons: bool = False,
 ) -> str:
-    """Builds the bookings listing query, optionally including guests and price
-    breakdown. When ``full_customer_access`` is ``False`` (default ``True`` for
-    the raw builder; the service passes the resolved access option), customer PII
-    fields are not requested at all — see :func:`build_booking_query_fields`."""
+    """Builds the bookings listing query, optionally including guests, price
+    breakdown, and embedded add-ons. When ``full_customer_access`` is ``False``
+    (default ``True`` for the raw builder; the service passes the resolved access
+    option), customer PII fields are not requested at all — see
+    :func:`build_booking_query_fields`."""
     guests_section = build_booking_guests_fields(full_customer_access) if include_guests else ""
     # Inject the booking-level breakdown first: it anchors on the first `value {`,
     # which is the booking node's. The ticket-level `value` (added by the second
     # replace) must go in afterwards, or it would capture that anchor instead.
-    base_fields = build_booking_query_fields(full_customer_access)
+    base_fields = build_booking_query_fields(full_customer_access, include_addons)
     fields = (
         base_fields.replace(
             VALUE_OPEN_TOKEN, f"{VALUE_OPEN_TOKEN} {PRICE_BREAKDOWN_FIELDS}", 1
@@ -550,6 +558,9 @@ class BookingNode(TypedDict, total=False):
     tickets: list[dict[str, Any]] | None
     resourcePoolAssignments: list[dict[str, Any]]
     bookingGuests: list[BookingGuestNode]
+    # Present when add-ons are requested (include_addons) — the same `items`
+    # selection the list_addons path uses.
+    items: list[SalesAddonItemNode] | None
 
 
 class PaymentMutationError(TypedDict, total=False):

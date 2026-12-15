@@ -4,6 +4,7 @@ from pathlib import Path
 from peek_app_utilities.internal.sdk_headers import (
     SDK_HEADER_NAME,
     SDK_HEADER_VALUE,
+    SDK_QUERY_STRING,
     SDK_VERSION,
 )
 
@@ -23,3 +24,7 @@ def test_pins_sdk_version_to_the_pyproject_version():
 
 def test_formats_the_header_value_as_py_version():
     assert f"py-{_PACKAGE_VERSION}" == SDK_HEADER_VALUE
+
+
+def test_formats_the_query_string_as_sdk_py_version():
+    assert f"sdk=py-{_PACKAGE_VERSION}" == SDK_QUERY_STRING

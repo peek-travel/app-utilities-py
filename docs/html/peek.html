@@ -321,6 +321,7 @@ render({
      {name:"get_review_service",sig:"def get_review_service(self) -&gt; ReviewService",desc:"Review service (receives the resolved access options)."},
      {name:"get_custom_question_service",sig:"def get_custom_question_service(self) -&gt; CustomQuestionService",desc:"Custom-question service (the account-wide question catalog)."},
      {name:"get_seatmap_service",sig:"def get_seatmap_service(self) -&gt; SeatmapService",desc:"Seating-map service (receives the resolved access options)."},
+     {name:"get_standalone_addon_sales_service",sig:"def get_standalone_addon_sales_service(self) -&gt; StandaloneAddOnSalesService",desc:"Standalone/add-on sales service (<code>SoldItem</code>, <code>SI-…</code>; receives the resolved access options)."},
      {name:"verify_peek_auth_token",sig:"def verify_peek_auth_token(self, token: str) -&gt; PeekAuthTokenClaims",desc:"Verifies an app-registry JWT (HMAC signature with this service's <code>jwt_secret</code>, expiry, <code>app_registry_v2</code> issuer, <code>Joken</code> audience) and returns the decoded claims. Accepts a raw <code>x-peek-auth</code> header value (a leading <code>Bearer </code> is stripped). Synchronous — no network.",notes:"Raises PyJWT's <code>jwt.ExpiredSignatureError</code> / <code>jwt.ImmatureSignatureError</code> / <code>jwt.InvalidTokenError</code> (the base class — also covers a bad signature, wrong issuer/audience, malformed token) on verification failure; claim extraction never raises (absent <code>user</code> → <code>None</code>, sentinel user fields <code>\"\"</code>/<code>\"null\"</code> → <code>None</code>)."},
      {name:"aclose",sig:"async def aclose(self) -&gt; None",desc:"Closes the package-owned HTTP client. A caller-supplied <code>http_client</code> is left open.",notes:"Called automatically on <code>async with</code> exit."},
      {name:"__aenter__ / __aexit__",sig:"async with PeekAccessService(config) as peek: …",desc:"Async context-manager support: enters with the service itself and calls <code>aclose()</code> on exit."}
@@ -392,11 +393,11 @@ render({
    desc:"Timeslot operations. Composed internally with the <code>ResourcePoolService</code> and <code>AccountUserService</code> so it can resolve guides to resource pools.",
    obtain:"PeekAccessService.get_timeslot_service()",
    methods:[
-     {name:"get_for_day",sig:"async def get_for_day(self, product_id: str, date: str, filter: TimeslotFilter | None = None) -&gt; list[Timeslot]",desc:"Timeslots for an activity on a date.",notes:"<code>filter</code> defaults to <code>\"all\"</code>; <code>date</code> is normalized to <code>YYYY-MM-DD</code> (any time component dropped)."},
+     {name:"get_for_day",sig:"async def get_for_day(self, product_id: str, date: str, filter: TimeslotFilter | None = None) -&gt; list[Timeslot]",desc:"Timeslots for an activity on a date.",notes:"<code>filter</code> defaults to <code>\"all\"</code>; <code>date</code> is normalized to <code>YYYY-MM-DD</code> (any time component dropped). Both are validated before any request (raises <code>InvalidInputError</code>: a non-<code>YYYY-MM-DD</code> date or a <code>filter</code> outside <code>all</code>/<code>withBookings</code>/<code>withoutBookings</code>)."},
      {name:"get_by_id",sig:"async def get_by_id(self, timeslot_id: str) -&gt; Timeslot | None",desc:"Single timeslot by id, or <code>None</code>.",notes:"Product id extracted from the <code>&lt;activityId&gt;|...</code> timeslot id."},
      {name:"set_availability",sig:"async def set_availability(self, timeslot_id: str, status: str) -&gt; UpdateTimeslotResult",desc:"Sets the timeslot status (open/closed)."},
      {name:"set_notes",sig:"async def set_notes(self, timeslot_id: str, manifest_notes: str) -&gt; UpdateTimeslotResult",desc:"Sets the timeslot manifest notes."},
-     {name:"assign_guide",sig:"async def assign_guide(self, assignment: GuideAssignment) -&gt; AssignGuideResult",desc:"Assigns/unassigns guides across timeslots.",notes:"Resolves guides to guide resource pools (by pool id, account-user id, or name) — the pool and account-user reads run concurrently. Raises <code>ValueError</code> when <code>timeslot_ids</code>/<code>guide_ids</code> is empty, when <code>action</code> is neither <code>assign</code>/<code>unassign</code>, or when a guide can't be matched (\"Guide not found: &lt;id&gt;\"). Returns <code>status=\"error\"</code> (with <code>errors</code>) when Peek returns no allocation request."}
+     {name:"assign_guide",sig:"async def assign_guide(self, assignment: GuideAssignment) -&gt; AssignGuideResult",desc:"Assigns/unassigns guides across timeslots.",notes:"Resolves guides to guide resource pools (by pool id, pool <code>legacy_id</code>, account-user id, or name — name matched case-insensitively and trimmed) — the pool and account-user reads run concurrently. Raises <code>ValueError</code> when <code>timeslot_ids</code>/<code>guide_ids</code> is empty, when <code>action</code> is neither <code>assign</code>/<code>unassign</code>, or when a guide can't be matched (\"Guide not found: &lt;id&gt;\"). Returns <code>status=\"error\"</code> (with <code>errors</code>) when Peek returns no allocation request."}
    ]
   },
   {
@@ -471,9 +472,9 @@ render({
      "<b>Id validation:</b> every booking id is checked (must be <code>b_[a-z0-9]+</code> or <code>B-[A-Z0-9]+</code>) and order ids likewise (<code>o_…</code>/<code>O-…</code>) <i>before</i> normalization, raising <code>ValueError</code>; then the id is normalized — lowercased and <code>-</code>→<code>_</code> — so <code>B-ABC123</code> and <code>b_abc123</code> resolve to the same booking."
    ],
    methods:[
-     {name:"get_by_id",sig:"async def get_by_id(self, booking_id: str, options: BookingReadOptions | None = None) -&gt; Booking | None",desc:"Single booking by id, or <code>None</code>.",notes:"Validates the booking id; <code>include_guests</code>/<code>include_price_breakdown</code> default <code>False</code>."},
-     {name:"search_by_time_range",sig:"async def search_by_time_range(self, search: BookingTimeRangeSearch) -&gt; list[Booking]",desc:"All bookings in a time range (paginated).",notes:"<code>search_by</code> defaults to purchase date."},
-     {name:"search_by_timeslot",sig:"async def search_by_timeslot(self, timeslot_id: str, options: BookingReadOptions | None = None) -&gt; list[Booking]",desc:"All bookings on a timeslot (paginated)."},
+     {name:"get_by_id",sig:"async def get_by_id(self, booking_id: str, options: BookingReadOptions | None = None) -&gt; Booking | None",desc:"Single booking by id, or <code>None</code>.",notes:"Validates the booking id; <code>include_guests</code>/<code>include_price_breakdown</code>/<code>include_addons</code> default <code>False</code> (set <code>include_addons</code> to embed the booking's add-ons in <code>Booking.addons</code>)."},
+     {name:"search_by_time_range",sig:"async def search_by_time_range(self, search: BookingTimeRangeSearch) -&gt; list[Booking]",desc:"All bookings in a time range (paginated).",notes:"Validates the range before any request (raises <code>InvalidInputError</code>: real dates, start day before end day, span ≤ 28 days; bounds normalized to canonical UTC) and the <code>search_by</code> enum (defaults to purchase date). Honours <code>include_addons</code>."},
+     {name:"search_by_timeslot",sig:"async def search_by_timeslot(self, timeslot_id: str, options: BookingReadOptions | None = None) -&gt; list[Booking]",desc:"All bookings on a timeslot (paginated).",notes:"Honours <code>include_guests</code>/<code>include_price_breakdown</code>/<code>include_addons</code>."},
      {name:"get_guests",sig:"async def get_guests(self, booking_id: str) -&gt; list[Guest]",desc:"Guests on a booking (primary included).",notes:"Validates the booking id; guest identity fields come back <code>None</code> when PII is off — only ids and participation/opt-in flags are populated."},
      {name:"get_meta_data",sig:"async def get_meta_data(self, booking_id: str) -&gt; list[MetaData]",desc:"Booking custom-field metadata (its field responses); <code>[]</code> when the booking is not found or has no matching fields.",notes:"Validates the booking id. Returns only fields whose slug starts with <code>integrators:&lt;integrator&gt;:</code> (set on the service via <code>get_booking_service(integrator=None)</code>), with that prefix stripped from the returned slug. Guest-value identity fields (name/email/DOB) are <code>None</code> when PII is off."},
      {name:"set_meta_data_guest",sig:"async def set_meta_data_guest(self, booking_id: str, guests: Sequence[SetMetaDataGuestInput]) -&gt; SetMetaDataResult",desc:"Upserts the <code>guest</code> metadata field.",notes:"Each guest requires <code>name</code> + <code>email</code> (<code>date_of_birth</code>/<code>waiver_signed</code>/<code>notes</code> optional). Scoped to the service <code>integrator</code>; raises <code>ValueError</code> on an invalid booking id or an empty guest list."},
@@ -495,7 +496,10 @@ render({
      {name:"list_addons",sig:"async def list_addons(self, booking_id: str) -&gt; BookingAddons",desc:"Add-ons on a booking, grouped by add-on item.",notes:"Validates the booking id; raises <code>ValueError</code> when the booking is not found or multiple bookings match."},
      {name:"add_addon",pii:true,sig:"async def add_addon(self, booking_id: str, addon: AddAddonInput) -&gt; BookingAddonsMutationResult",desc:"Adds an add-on (create quote from order → update quote → amend order).",notes:"<code>quantity</code> must be a positive-integer string; <code>addon_option_id</code> is required. Resolves the parent item via the product service (concurrently with the booking's add-on read); reuses a non-canceled add-on's item refid. Raises <code>ValueError</code> on a missing option id, invalid quantity, add-on not found, or any mutation failure."},
      {name:"remove_addon",pii:true,sig:"async def remove_addon(self, booking_id: str, addon: AddAddonInput) -&gt; BookingAddonsMutationResult",desc:"Removes (cancels) add-on options.",notes:"Same three mutations with cancellation variables; cancels up to <code>quantity</code> confirmed options; marks the parent canceled only when all its options are canceled. Raises <code>ValueError</code> when no matching confirmed option is found."},
-     {name:"create",sig:"async def create(self, booking: CreateBookingInput) -&gt; CreatedBooking",desc:"Creates a booking, optionally attaching it to an existing order and/or marking it paid.",notes:"Validates: <code>activity_id</code>, <code>availability_time_id</code>, ≥1 ticket with <code>resource_option_id</code> + positive quantity, guest <code>name</code>; <code>idempotency_key</code> required when <code>mark_as_paid</code>; <code>parent_order_id</code> (if set) must be a valid order id; <code>promo_code</code> cannot be combined with <code>parent_order_id</code>. Resolves + validates custom-question answers (and a malformed <code>list_price</code>) before creating anything. A non-empty <code>promo_code</code> (trimmed) is applied to the new booking's quote as an enabled promo code — Peek validates and prices it. When <code>parent_order_id</code> is set the booking is added to that existing order (the returned <code>order_id</code> matches it, and <code>mark_as_paid</code> charges the new booking's own balance); otherwise it is created in its own new order. Raises <code>ValueError</code> on validation or creation failures."}
+     {name:"create",sig:"async def create(self, booking: CreateBookingInput) -&gt; CreatedBooking",desc:"Creates a booking, optionally attaching it to an existing order and/or marking it paid.",notes:"Validates (<code>InvalidInputError</code>): <code>activity_id</code>, <code>availability_time_id</code>, ≥1 ticket with <code>resource_option_id</code> + positive quantity, guest <code>name</code>, and the guest <code>email</code>/<code>phone</code>/<code>country</code> when supplied; <code>idempotency_key</code> required when <code>mark_as_paid</code>; <code>parent_order_id</code> (if set) must be a valid order id; neither <code>promo_code</code> nor <code>reseller_id</code> can be combined with <code>parent_order_id</code>. A <code>reseller_id</code> is checked against <code>get_reseller_service().get_all_channels()</code> (unknown → <code>InvalidInputError</code>) and sent as the quote <code>channelId</code>. Resolves + validates custom-question answers (and a malformed <code>list_price</code>, a plain <code>ValueError</code>) before creating anything. A non-empty <code>promo_code</code> (trimmed) is applied to the new booking's quote as an enabled promo code. When <code>parent_order_id</code> is set the booking is added to that existing order (the returned <code>order_id</code> matches it, and <code>mark_as_paid</code> charges the new booking's own balance); otherwise it is created in its own new order."},
+     {name:"validate_create_input",sig:"def validate_create_input(self, booking: CreateBookingInput) -&gt; None",desc:"Pure pre-flight for <code>create</code>'s input conventions — raises <code>InvalidInputError</code>, no network. Does not run the reseller-channel membership check (that needs a read); <code>create</code> does that separately.",notes:"Synchronous."},
+     {name:"validate_make_payment_input",sig:"def validate_make_payment_input(self, payment: MakePaymentInput) -&gt; None",desc:"Pure pre-flight for <code>make_payment</code>'s input — raises <code>InvalidInputError</code>, no network.",notes:"Synchronous; <code>make_payment</code> runs it internally."},
+     {name:"validate_refund_input",sig:"def validate_refund_input(self, refund: RefundInput) -&gt; None",desc:"Pure pre-flight for <code>refund</code>'s input — raises <code>InvalidInputError</code>, no network.",notes:"Synchronous; <code>refund</code> runs it internally."}
    ]
   },
   {
@@ -506,6 +510,15 @@ render({
    methods:[
      {name:"get_reviews",sig:"async def get_reviews(self, product_id: str, review_count: int = 50, review_offset: int = 0) -&gt; list[Review]",desc:"Up to <code>review_count</code> reviews for an activity, newest-first, skipping the <code>review_offset</code> newest.",notes:"<code>review_count</code> default 50 (validated: an <code>int</code> in 1–50); <code>review_offset</code> default 0 (validated: a non-negative <code>int</code>). Single-page fetch via the connection cursor. Reviewer <code>customer_name</code>/<code>customer_email</code> are <code>None</code> when PII is off. Raises <code>ValueError</code> on an empty <code>product_id</code>, invalid count, or invalid offset."},
      {name:"get_all_review_summaries",sig:"async def get_all_review_summaries(self) -&gt; list[ProductReviewSummary]",desc:"Aggregate review statistics for every activity — average rating and per-star counts.",notes:"Reads the same activity list as <code>get_all_products</code>. Carries no per-review detail or PII, so it is unaffected by the PII switch. An activity with no reviews returns a <code>None</code> <code>avg_rating</code> and zero counts."}
+   ]
+  },
+  {
+   name:"StandaloneAddOnSalesService",
+   file:"src/peek_app_utilities/internal/peek/standalone_addon_sales/standalone_addon_sales_service.py",
+   desc:"Reads <code>SoldItem</code> sales — standalone retail/POS items, booking add-ons, and charges (display id <code>SI-…</code>) — which are a separate <code>Sale</code> type from <code>Booking</code>, so <code>BookingService</code> never returns them. Receives the resolved access options (primary-guest PII on/off) from the access service.",
+   obtain:"PeekAccessService.get_standalone_addon_sales_service()",
+   methods:[
+     {name:"search_by_time_range",sig:"async def search_by_time_range(self, search: StandaloneAddOnTimeRangeSearch) -&gt; list[StandaloneAddOnSale]",desc:"Every standalone/add-on/charge sale purchased in the range, paging through all results.",notes:"Validates the range before any request (raises <code>InvalidInputError</code>: real dates, start day before end day, span ≤ 28 days; bounds normalized to canonical UTC — the same rules as <code>BookingService.search_by_time_range</code>). A standalone sale has <code>for_booking_id is None</code>; an add-on carries the parent <code>B-…</code>. Primary-guest fields are populated only under <code>full_customer_access</code>."}
    ]
   }
  ],
@@ -794,7 +807,8 @@ render({
    ]},
   {name:"ResourcePool",kind:"dataclass",file:"src/peek_app_utilities/models/peek/resource_pool.py",desc:"A pool of allocatable resources.",
    fields:[
-    {name:"id",type:"str",n:false,desc:"Pool id."},
+    {name:"id",type:"str",n:false,desc:"Pool id (gateway UUID)."},
+    {name:"legacy_id",type:"str | None",n:true,desc:"An alternative identifier for the pool, or <code>None</code>."},
     {name:"name",type:"str",n:false,desc:"Display name."},
     {name:"image_url",type:"str | None",n:true,desc:"Image URL, or <code>None</code>."},
     {name:"mode",type:"str",n:false,desc:"Allocation mode reported by Peek."},
@@ -869,6 +883,7 @@ render({
    ]},
   {name:"Agent",kind:"dataclass",file:"src/peek_app_utilities/models/peek/channel.py",desc:"A reseller agent.",
    fields:[
+    {name:"id",type:"str",n:false,desc:"Unique identifier (<code>chnag_…</code>)."},
     {name:"email",type:"str | None",n:true,desc:"Email, or <code>None</code>."},
     {name:"name",type:"str",n:false,desc:"Agent name."},
     {name:"internal_notes",type:"str | None",n:true,desc:"Internal notes, or <code>None</code>."},
@@ -1233,7 +1248,8 @@ render({
     {name:"peek_pro_booking_deep_link",type:"str",n:false,desc:"Deep link into Peek Pro; <code>\"\"</code> when ids are absent."},
     {name:"custom_question_answers",type:"list[CustomQuestionAnswer]",n:false,desc:"Booking-level custom answers (PII when populated)."},
     {name:"custom_guest_question_answers",type:"list[CustomQuestionAnswer]",n:false,desc:"Per-guest/ticket custom answers (PII when populated)."},
-    {name:"guests",type:"list[Guest] | None",n:true,desc:"Only with <code>include_guests</code>; otherwise <code>None</code>."}
+    {name:"guests",type:"list[Guest] | None",n:true,desc:"Only with <code>include_guests</code>; otherwise <code>None</code>."},
+    {name:"addons",type:"list[BookingAddon] | None",n:true,desc:"Purchased add-ons/charges, only with <code>include_addons</code>; otherwise <code>None</code>. Already included in <code>value_amount</code>/<code>value_display</code> — a non-additive breakdown, do not sum onto the total."}
    ]},
   {name:"Ticket",kind:"dataclass",file:"src/peek_app_utilities/models/peek/booking.py",desc:"A ticket line on a booking.",
    fields:[
@@ -1291,12 +1307,13 @@ render({
   {name:"BookingReadOptions",kind:"input",file:"src/peek_app_utilities/models/peek/booking.py",desc:"Read options for booking fetches.",
    fields:[
     {name:"include_guests",type:"bool | None",n:"opt",desc:"Include guests (default <code>False</code>)."},
-    {name:"include_price_breakdown",type:"bool | None",n:"opt",desc:"Include price breakdown fields (default <code>False</code>)."}
+    {name:"include_price_breakdown",type:"bool | None",n:"opt",desc:"Include price breakdown fields (default <code>False</code>)."},
+    {name:"include_addons",type:"bool | None",n:"opt",desc:"Embed purchased add-ons/charges in <code>Booking.addons</code> (default <code>False</code>)."}
    ]},
-  {name:"BookingTimeRangeSearch",kind:"input",file:"src/peek_app_utilities/models/peek/booking.py",extends:"BookingReadOptions",desc:"Input to <code>search_by_time_range</code>.",
+  {name:"BookingTimeRangeSearch",kind:"input",file:"src/peek_app_utilities/models/peek/booking.py",extends:"BookingReadOptions",desc:"Input to <code>search_by_time_range</code>. The range is validated before any request (raises <code>InvalidInputError</code>): real dates, start day strictly before end day, span ≤ 28 days; bounds are normalized to canonical UTC.",
    fields:[
     {name:"start",type:"str",n:false,desc:"Range start (ISO datetime)."},
-    {name:"end",type:"str",n:false,desc:"Range end (ISO datetime)."},
+    {name:"end",type:"str",n:false,desc:"Range end (ISO datetime). The <code>start</code>→<code>end</code> span must not exceed 28 days."},
     {name:"search_by",type:"BookingSearchBy | None",n:"opt",desc:"Purchase vs activity date (default <code>purchaseDate</code>)."},
     {name:"product_id",type:"str | None",n:"opt",desc:"Restrict to a product id."},
     {name:"email",type:"str | None",n:"opt",desc:"Filter by primary guest email."},
@@ -1335,7 +1352,8 @@ render({
     {name:"accept_all_custom_question_ids",type:"bool | None",n:"opt",desc:"Accept a <code>cq_…</code> id not in the activity's question list as a plain text answer instead of failing; by-name answers still must match (default <code>False</code>)."},
     {name:"skip_customer_email",type:"bool | None",n:"opt",desc:"Suppress the confirmation email (default <code>False</code>)."},
     {name:"parent_order_id",type:"str | None",n:"opt",desc:"Attach the new booking to an <b>existing</b> order (a valid <code>o_…</code>/<code>O-…</code> id) instead of creating a new one; the returned <code>CreatedBooking.order_id</code> matches it. Omit to create the booking in its own new order."},
-    {name:"promo_code",type:"str | None",n:"opt",desc:"Promo code to apply to the booking's quote. A non-empty string (trimmed) is sent as an enabled promo code — Peek validates and prices it. Empty/whitespace/<code>None</code> means none. Cannot be combined with <code>parent_order_id</code>: <code>create</code> raises <code>ValueError</code>, because attaching to an existing order makes no new quote and the code would be silently dropped."},
+    {name:"promo_code",type:"str | None",n:"opt",desc:"Promo code to apply to the booking's quote. A non-empty string (trimmed) is sent as an enabled promo code — Peek validates and prices it. Empty/whitespace/<code>None</code> means none. Cannot be combined with <code>parent_order_id</code>: <code>create</code> raises <code>InvalidInputError</code>, because attaching to an existing order makes no new quote and the code would be silently dropped."},
+    {name:"reseller_id",type:"str | None",n:"opt",desc:"Attach the booking to a reseller channel (<code>chn_…</code>) or agent (<code>chnag_…</code>) — resolve ids via <code>get_reseller_service().get_all_channels()</code>. Validated against those channels/agents before any quote (an unknown id raises <code>InvalidInputError</code>) and sent as the quote <code>channelId</code>, so the created <code>Booking.reseller_id</code> matches. Cannot be combined with <code>parent_order_id</code>. Omit for a direct booking."},
     {name:"mark_as_paid",type:"bool | None",n:"opt",desc:"Mark paid after creation (requires <code>idempotency_key</code>)."},
     {name:"mark_as_paid_amount",type:"str | None",n:"opt",desc:"Partial payment amount; defaults to the full balance."},
     {name:"idempotency_key",type:"str | None",n:"opt",desc:"Idempotency key for the mark-paid charge."}
@@ -1435,6 +1453,66 @@ render({
     {name:"total",type:"Money | None",n:true,desc:"Line-item total, when present."},
     {name:"addon_options",type:"list[BookingAddonOption]",n:false,desc:"Live options combined by option id."}
    ]},
+  {name:"StandaloneAddOnSale",kind:"dataclass",file:"src/peek_app_utilities/models/peek/standalone_addon_sale.py",desc:"A Peek <code>SoldItem</code> (display id <code>SI-…</code>): a standalone retail/POS sale or a booking add-on. Mirrors <code>Booking</code> where the concepts align (<code>item_snapshot</code>↔activity snapshot, <code>option_quantities</code>↔ticket quantities) and adds <code>for_booking_id</code>. Primary-guest fields are PII — empty/<code>None</code> unless <code>full_customer_access</code> is on.",
+   fields:[
+    {name:"display_id",type:"str",n:false,desc:"<code>SI-…</code> display id."},
+    {name:"id",type:"str",n:false,desc:"Gateway UUID."},
+    {name:"legacy_id",type:"str | None",n:true,desc:"Alternative identifier, or <code>None</code>."},
+    {name:"item_snapshot",type:"SoldItemSnapshot | None",n:true,desc:"The purchased item."},
+    {name:"option_quantities",type:"list[SoldItemOptionQuantity]",n:false,desc:"Per-option quantities sold."},
+    {name:"for_booking_id",type:"str | None",n:true,desc:"Parent booking (<code>B-…</code>) when this is an add-on; <code>None</code> for a standalone sale."},
+    {name:"reservation_status",type:"str",n:false,desc:"Reservation lifecycle status."},
+    {name:"purchased_at",type:"str",n:false,desc:"Purchase time, account-local (ISO datetime)."},
+    {name:"purchased_at_utc",type:"str",n:false,desc:"Purchase time, UTC (ISO datetime)."},
+    {name:"value",type:"SoldItemValue | None",n:true,desc:"Total value — the reconciliation figure."},
+    {name:"balance",type:"SoldItemValue | None",n:true,desc:"Outstanding balance."},
+    {name:"order",type:"SoldItemOrder | None",n:true,desc:"Order wrapper carrying the channel/reseller snapshot."},
+    {name:"reseller_id",type:"str | None",n:true,desc:"Reseller id from <code>order.channel_snapshot.id</code>, or <code>None</code>."},
+    {name:"primary_guest_name",type:"str",n:false,desc:"Primary guest name — PII; <code>\"\"</code> unless <code>full_customer_access</code>."},
+    {name:"primary_guest_email",type:"str | None",n:true,desc:"Primary guest email — PII; <code>None</code> unless <code>full_customer_access</code>."},
+    {name:"primary_guest_phone",type:"str | None",n:true,desc:"Primary guest phone — PII; <code>None</code> unless <code>full_customer_access</code>."}
+   ]},
+  {name:"SoldItemSnapshot",kind:"dataclass",file:"src/peek_app_utilities/models/peek/standalone_addon_sale.py",desc:"The purchased item's product snapshot (mirrors a booking's activity snapshot).",
+   fields:[
+    {name:"id",type:"str",n:false,desc:"Gateway UUID of the item product."},
+    {name:"legacy_id",type:"str | None",n:true,desc:"Alternative identifier, or <code>None</code>."},
+    {name:"name",type:"str",n:false,desc:"Item product name."}
+   ]},
+  {name:"SoldItemOptionSnapshot",kind:"dataclass",file:"src/peek_app_utilities/models/peek/standalone_addon_sale.py",desc:"A sold item option's snapshot.",
+   fields:[
+    {name:"id",type:"str",n:false,desc:"Option id."},
+    {name:"name",type:"str",n:false,desc:"Option name."}
+   ]},
+  {name:"SoldItemOptionQuantity",kind:"dataclass",file:"src/peek_app_utilities/models/peek/standalone_addon_sale.py",desc:"A single option and how many of it were sold (mirrors a ticket-quantity entry).",
+   fields:[
+    {name:"quantity",type:"int",n:false,desc:"How many of this option were sold."},
+    {name:"item_option_snapshot",type:"SoldItemOptionSnapshot | None",n:true,desc:"The option's snapshot, or <code>None</code>."}
+   ]},
+  {name:"SoldItemValue",kind:"dataclass",file:"src/peek_app_utilities/models/peek/standalone_addon_sale.py",desc:"A money figure on a sale (its <code>total</code>), used for both value and balance.",
+   fields:[
+    {name:"total",type:"Money",n:false,desc:"The monetary total."}
+   ]},
+  {name:"SoldItemOrder",kind:"dataclass",file:"src/peek_app_utilities/models/peek/standalone_addon_sale.py",desc:"The order wrapper carrying the channel/reseller snapshot (mirrors a booking's order).",
+   fields:[
+    {name:"display_id",type:"str",n:false,desc:"Human-facing order display id."},
+    {name:"id",type:"str",n:false,desc:"Order gateway UUID."},
+    {name:"channel_snapshot",type:"SoldItemChannelSnapshot | None",n:true,desc:"The reseller channel snapshot, or <code>None</code> for a direct sale."}
+   ]},
+  {name:"SoldItemChannelSnapshot",kind:"dataclass",file:"src/peek_app_utilities/models/peek/standalone_addon_sale.py",desc:"The reseller channel snapshot on a sale's order.",
+   fields:[
+    {name:"id",type:"str",n:false,desc:"Channel id."},
+    {name:"name",type:"str",n:false,desc:"Channel name."},
+    {name:"agent",type:"SoldItemOrderAgent | None",n:true,desc:"The channel agent, or <code>None</code>."}
+   ]},
+  {name:"SoldItemOrderAgent",kind:"dataclass",file:"src/peek_app_utilities/models/peek/standalone_addon_sale.py",desc:"The channel snapshot's agent, when one is set.",
+   fields:[
+    {name:"name",type:"str",n:false,desc:"Agent name."}
+   ]},
+  {name:"StandaloneAddOnTimeRangeSearch",kind:"input",file:"src/peek_app_utilities/internal/peek/standalone_addon_sales/standalone_addon_sales_service.py",desc:"Input to <code>StandaloneAddOnSalesService.search_by_time_range</code>. The range is validated before any request (raises <code>InvalidInputError</code>): real dates, start day before end day, span ≤ 28 days.",
+   fields:[
+    {name:"start",type:"str",n:false,desc:"Inclusive start (ISO-8601)."},
+    {name:"end",type:"str",n:false,desc:"Inclusive end (ISO-8601). The <code>start</code>→<code>end</code> span must not exceed 28 days."}
+   ]},
   {name:"BookingAddons",kind:"dataclass",file:"src/peek_app_utilities/models/peek/booking_addon.py",desc:"All add-ons on a booking.",
    fields:[
     {name:"booking_id",type:"str",n:false,desc:"Booking id."},
@@ -1482,6 +1560,9 @@ render({
   {name:"PiiAccessDisabledError",kind:"error class",file:"src/peek_app_utilities/errors.py",desc:"Raised by PII-gated <code>BookingService</code> methods (<code>get_payments_on_file</code>, <code>make_payment</code>, <code>refund</code>, <code>create_invoice_link</code>, <code>add_addon</code>, <code>remove_addon</code>) when <code>full_customer_access</code> is off — before any network call.",
    def:"class PiiAccessDisabledError(AppUtilitiesError):\n    def __init__(self, operation: str)",
    fields:[{name:"operation",type:"str",n:false,desc:"The gated operation that was refused — the snake_case method name (e.g. <code>\"make_payment\"</code>)."}]},
+  {name:"InvalidInputError",kind:"error class",file:"src/peek_app_utilities/errors.py",desc:"A caller-supplied input violated an SDK input convention (a bad date range, currency, enum value, guest contact field, id, …) — raised <b>before any network call</b>. It subclasses both <code>AppUtilitiesError</code> and <code>ValueError</code>, so an existing <code>except ValueError</code> keeps catching the input checks this package historically raised as a plain <code>ValueError</code>; the <code>code</code>/<code>field</code> let a consumer map it to an HTTP 400.",
+   def:"class InvalidInputError(AppUtilitiesError, ValueError):\n    def __init__(self, message: str, *, code: str, field: str | None = None)",
+   fields:[{name:"code",type:"str",n:false,desc:"Stable machine-readable code (e.g. <code>\"DATE_RANGE_TOO_LARGE\"</code>, <code>\"INVALID_CURRENCY\"</code>)."},{name:"field",type:"str",n:true,desc:"The offending input field when a single one applies (e.g. <code>\"range\"</code>, <code>\"guest.email\"</code>), else <code>None</code>."}]},
   {name:"InstallWebhookError",kind:"error class",file:"src/peek_app_utilities/errors.py",desc:"Raised by <code>parse_install_webhook</code> when the token is validly signed but the delivery is rejected: the token has no usable <code>sub</code>, the body <code>install_id</code> is present and not equal to it, or the body <code>api_url</code> is not a Peek-owned domain (<code>peek.com</code>/<code>peeklabs.com</code> or a subdomain). Subclasses PyJWT's <code>jwt.InvalidTokenError</code> as well as <code>AppUtilitiesError</code>, so a handler that already treats a failed token check as a rejected delivery (respond <code>401</code>) covers it unchanged.",
    def:"class InstallWebhookError(jwt.InvalidTokenError, AppUtilitiesError):\n    def __init__(self, reason: InstallWebhookErrorReason)",
    fields:[{name:"reason",type:"InstallWebhookErrorReason",n:false,desc:"Why the delivery was rejected."}]},

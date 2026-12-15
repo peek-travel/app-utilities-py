@@ -1,6 +1,9 @@
 """Pure guide-matching logic: resolves a caller-supplied guide identifier to a
-resource-pool id. A guide may be referenced by resource-pool id, by backing
-account-user id, or by name (directly or via an account user).
+resource-pool id. A guide may be referenced by resource-pool id, by the pool's
+alternative ``legacy_id``, by backing account-user id, or by name (directly or
+via an account user; matched case-insensitively and trimmed). The resolved
+value is always the pool's ``id`` — never the ``legacy_id`` — because the
+allocation call expects the ``id``.
 """
 
 from __future__ import annotations
@@ -35,6 +38,12 @@ def match_guide_to_resource_pool(
     if direct_id_match is not None:
         return direct_id_match.id
 
+    # Alternative-id (``legacy_id``) match. Always return the pool ``id``, never
+    # the ``legacy_id`` — the allocation call expects the ``id``.
+    legacy_id_match = _find_pool(guide_resource_pools, lambda pool: pool.legacy_id == guide_id)
+    if legacy_id_match is not None:
+        return legacy_id_match.id
+
     # Match by backing account-user id.
     account_user_match = _find_pool(
         guide_resource_pools,
@@ -43,8 +52,10 @@ def match_guide_to_resource_pool(
     if account_user_match is not None:
         return account_user_match.id
 
-    # Match by pool name.
-    name_match = _find_pool(guide_resource_pools, lambda pool: pool.name == guide_id)
+    # Match by pool name — normalized (trimmed, case-insensitive) because pools
+    # are named inconsistently ("Guide 1" vs "guide 1").
+    needle = guide_id.strip().lower()
+    name_match = _find_pool(guide_resource_pools, lambda pool: pool.name.strip().lower() == needle)
     if name_match is not None:
         return name_match.id
 
@@ -61,8 +72,9 @@ def match_guide_to_resource_pool(
         if user_id_match is not None:  # pragma: no cover
             return user_id_match.id
 
+        user_needle = matched_user.name.strip().lower()
         user_name_match = _find_pool(
-            guide_resource_pools, lambda pool: pool.name == matched_user.name
+            guide_resource_pools, lambda pool: pool.name.strip().lower() == user_needle
         )
         if user_name_match is not None:
             return user_name_match.id

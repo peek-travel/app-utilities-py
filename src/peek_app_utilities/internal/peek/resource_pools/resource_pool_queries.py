@@ -10,6 +10,7 @@ RESOURCE_POOLS_QUERY: Final = """
   query Sales($filter: ResourcePoolsFilter) {
     resourcePools(filter: $filter) {
       id
+      legacyId
       name
       imageUrl
       mode
@@ -39,6 +40,7 @@ class ResourcePoolNode(TypedDict, total=False):
     """A single resource-pool node as returned by :data:`RESOURCE_POOLS_QUERY`."""
 
     id: str | None
+    legacyId: str | None
     name: str | None
     imageUrl: str | None
     mode: str | None

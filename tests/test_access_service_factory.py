@@ -9,6 +9,7 @@ from peek_app_utilities.access_service_factory import (
 )
 from peek_app_utilities.acme_access_service import AcmeAccessService
 from peek_app_utilities.cng_access_service import CngAccessService
+from peek_app_utilities.internal.sdk_headers import SDK_QUERY_STRING
 from peek_app_utilities.peek_access_service import PeekAccessService
 from tests.conftest import json_response, mock_http_client
 
@@ -47,7 +48,7 @@ async def test_wires_the_installs_api_url_as_the_service_endpoint():
     await service.get_product_service().get_all_activities()
 
     # Peek POSTs to the api_url with the platform extendable slug appended.
-    assert calls[0] == f"{API_URL}/peek_backoffice_api-v1"
+    assert calls[0] == f"{API_URL}/peek_backoffice_api-v1?{SDK_QUERY_STRING}"
 
 
 @pytest.mark.parametrize("platform", [None, "newbrand"])

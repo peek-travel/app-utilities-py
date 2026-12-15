@@ -132,6 +132,29 @@ class PiiAccessDisabledError(AppUtilitiesError):
         self.operation = operation
 
 
+class InvalidInputError(AppUtilitiesError, ValueError):
+    """Caller-supplied input violated an SDK input convention (a bad currency, an
+    out-of-range date span, an unknown enum value, …) — a client error, not a
+    gateway or transport failure. It is raised **before** any network call, so a
+    consumer can ``except InvalidInputError`` and map to an HTTP **400** rather
+    than a generic 500.
+
+    :attr:`code` is a stable machine-readable string (e.g.
+    ``"DATE_RANGE_TOO_LARGE"``, ``"INVALID_CURRENCY"``) safe to branch on;
+    :attr:`field` names the offending input when there is a single one (e.g.
+    ``"currency"``, ``"date"``, ``"range"``), otherwise ``None``.
+
+    It also subclasses :class:`ValueError`, so the input-validation errors that
+    this package historically raised as a plain ``ValueError`` are still caught
+    by an existing ``except ValueError`` handler.
+    """
+
+    def __init__(self, message: str, *, code: str, field: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.field = field
+
+
 class UnknownSeatmapDisplayTypeError(AppUtilitiesError):
     """The Peek API returned a seatmap ``display.type`` the package does not
     recognize. The known set is small and API-owned (``SEATMAP_DISPLAY_TYPES``);

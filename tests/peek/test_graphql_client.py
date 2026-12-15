@@ -9,7 +9,7 @@ from peek_app_utilities.errors import (
 )
 from peek_app_utilities.internal.peek.gateway_endpoints import SALES_ENDPOINT, peek_api_endpoints
 from peek_app_utilities.internal.peek.graphql_client import GraphQLClient, GraphQLClientOptions
-from peek_app_utilities.internal.sdk_headers import SDK_HEADER_VALUE
+from peek_app_utilities.internal.sdk_headers import SDK_HEADER_VALUE, SDK_QUERY_STRING
 from peek_app_utilities.logger import noop_logger
 from tests.conftest import (
     RecordingLogger,
@@ -51,7 +51,7 @@ async def test_posts_a_collapsed_query_with_auth_headers_to_the_slugged_endpoint
 
     assert body == {"data": {"ok": True}}
     request = seen[0]
-    assert str(request.url) == f"{BASE}/peek_backoffice_api-v1"
+    assert str(request.url) == f"{BASE}/peek_backoffice_api-v1?{SDK_QUERY_STRING}"
     assert request.method == "POST"
     assert request.headers["X-Peek-Auth"] == "Bearer tok-123"
     assert request.headers["pk-api-key"] == "gw-key"
@@ -70,7 +70,7 @@ async def test_legacy_v1_routing_puts_sales_directly_under_the_base():
     await build_client(handler, endpoints=peek_api_endpoints(False)).request(
         SALES_ENDPOINT, "{}", {}
     )
-    assert str(seen[0].url) == f"{BASE}/sales"
+    assert str(seen[0].url) == f"{BASE}/sales?{SDK_QUERY_STRING}"
 
 
 async def test_omits_pk_api_key_when_no_gateway_key():
@@ -100,7 +100,7 @@ async def test_raises_peek_http_error_with_status_url_and_body_for_non_2xx():
     with pytest.raises(PeekHttpError) as info:
         await client.request(SALES_ENDPOINT, "{}", {})
     assert info.value.status_code == 404
-    assert info.value.url == f"{BASE}/peek_backoffice_api-v1"
+    assert info.value.url == f"{BASE}/peek_backoffice_api-v1?{SDK_QUERY_STRING}"
     assert info.value.body == "Not Found"
 
 

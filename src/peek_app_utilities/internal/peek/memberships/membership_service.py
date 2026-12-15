@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from typing import Any, Final
 from uuid import uuid4
 
+from peek_app_utilities.errors import InvalidInputError
 from peek_app_utilities.internal.peek.gateway_endpoints import SALES_ENDPOINT
 from peek_app_utilities.internal.peek.graphql_client import GraphQLClient
 from peek_app_utilities.internal.peek.memberships.membership_converter import (
@@ -44,7 +45,11 @@ ERROR_QUOTE_FAILED_PREFIX: Final = "Failed to create membership quote: "
 ERROR_QUOTE_ID_MISSING: Final = "Membership quote created but missing quote id"
 ERROR_ORDER_FAILED_PREFIX: Final = "Failed to create membership order: "
 ERROR_ORDER_NO_SALES: Final = "Membership order created but no sales found"
-_ERROR_SEPARATOR: Final = ", "
+
+CODE_MISSING_REQUIRED: Final = "MISSING_REQUIRED_FIELD"
+CODE_INVALID_EMAIL: Final = "INVALID_EMAIL"
+CODE_INVALID_COUNTRY: Final = "INVALID_COUNTRY"
+CODE_INVALID_PHONE: Final = "INVALID_PHONE"
 
 
 class MembershipService:
@@ -59,11 +64,12 @@ class MembershipService:
     async def purchase(self, input: MembershipPurchaseInput) -> PurchasedMembership:
         """Purchases a membership via the two-step quote → order flow.
 
-        :raises ValueError: on invalid input (every problem joined into one
-            message: blank ``membership_variant_id``, blank or malformed ``email``,
-            a ``country`` that is not two letters, a ``phone`` with characters
-            other than digits, ``+``, spaces, parentheses, ``-`` or ``.``), or
-            when Peek returns errors on the quote or the order
+        :raises InvalidInputError: on invalid input, one field at a time (blank
+            ``membership_variant_id``, blank or malformed ``email``, a ``country``
+            that is not two letters, a ``phone`` with characters other than digits,
+            ``+``, spaces, parentheses, ``-`` or ``.``); ``.field`` / ``.code``
+            name the violation
+        :raises ValueError: when Peek returns errors on the quote or the order
         """
         _validate_purchase_input(input)
 
@@ -143,18 +149,15 @@ def _build_member(input: MembershipPurchaseInput) -> MembershipMember:
 
 
 def _validate_purchase_input(input: MembershipPurchaseInput) -> None:
-    errors: list[str] = []
-
     if not input.membership_variant_id or not input.membership_variant_id.strip():
-        errors.append(ERROR_VARIANT_ID_REQUIRED)
+        raise InvalidInputError(
+            ERROR_VARIANT_ID_REQUIRED, field="membershipVariantId", code=CODE_MISSING_REQUIRED
+        )
     if not input.email or not input.email.strip():
-        errors.append(ERROR_EMAIL_REQUIRED)
-    elif not EMAIL_REGEX.match(input.email):
-        errors.append(ERROR_EMAIL_INVALID)
+        raise InvalidInputError(ERROR_EMAIL_REQUIRED, field="email", code=CODE_MISSING_REQUIRED)
+    if not EMAIL_REGEX.match(input.email):
+        raise InvalidInputError(ERROR_EMAIL_INVALID, field="email", code=CODE_INVALID_EMAIL)
     if input.country and not COUNTRY_REGEX.match(input.country):
-        errors.append(ERROR_COUNTRY_INVALID)
+        raise InvalidInputError(ERROR_COUNTRY_INVALID, field="country", code=CODE_INVALID_COUNTRY)
     if input.phone and not PHONE_REGEX.match(input.phone):
-        errors.append(ERROR_PHONE_INVALID)
-
-    if errors:
-        raise ValueError(_ERROR_SEPARATOR.join(errors))
+        raise InvalidInputError(ERROR_PHONE_INVALID, field="phone", code=CODE_INVALID_PHONE)

@@ -16,6 +16,7 @@ def test_maps_channels_and_flattens_nested_agents():
                     "edges": [
                         {
                             "node": {
+                                "id": "chnag-1",
                                 "email": "a@acme.com",
                                 "name": "Agent A",
                                 "internalNotes": "vip",
@@ -36,7 +37,15 @@ def test_maps_channels_and_flattens_nested_agents():
             pricing_model="NET",
             state="ACTIVE",
             type="RESELLER",
-            agents=[Agent(email="a@acme.com", name="Agent A", internal_notes="vip", phone="+1")],
+            agents=[
+                Agent(
+                    id="chnag-1",
+                    email="a@acme.com",
+                    name="Agent A",
+                    internal_notes="vip",
+                    phone="+1",
+                )
+            ],
         )
     ]
 
@@ -73,5 +82,5 @@ def test_degrades_a_sparse_channel_and_agent_instead_of_raising():
         pricing_model="",
         state="",
         type="",
-        agents=[Agent(email=None, name="", internal_notes=None, phone=None)],
+        agents=[Agent(id="", email=None, name="", internal_notes=None, phone=None)],
     )

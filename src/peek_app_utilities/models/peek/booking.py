@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
+from peek_app_utilities.models.peek.booking_addon import BookingAddon
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Price:
@@ -271,6 +273,16 @@ class Booking:
     guests: list[Guest] | None
     """Guests — only populated when ``include_guests`` is requested."""
 
+    addons: list[BookingAddon] | None
+    """Purchased add-ons/additional charges on this booking. Populated only when
+    ``include_addons`` is requested; otherwise ``None``.
+
+    NOTE: these amounts are **already included** in :attr:`value_amount` /
+    :attr:`value_display` (and the outstanding-balance fields) — add-ons are
+    ledger children of the booking, so their value is rolled into the booking
+    total. They are a breakdown for visibility, **not additive**: never sum them
+    onto the booking total when reconciling revenue."""
+
 
 BookingSearchBy = Literal["purchaseDate", "activityDate"]
 """How to interpret the start/end range when searching bookings."""
@@ -287,6 +299,10 @@ class BookingReadOptions:
     """Include guests in the result."""
     include_price_breakdown: bool | None = None
     """Include the price breakdown fields."""
+    include_addons: bool | None = None
+    """Embed the booking's purchased add-ons/additional charges in
+    :attr:`Booking.addons`. Default: ``False``. When ``False``/omitted, the
+    add-ons selection is not requested and the result is unchanged."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -296,7 +312,8 @@ class BookingTimeRangeSearch(BookingReadOptions):
     start: str
     """Range start (ISO datetime)."""
     end: str
-    """Range end (ISO datetime)."""
+    """Range end (ISO datetime). The span from ``start`` to ``end`` must not
+    exceed 28 days — a wider range raises before any request."""
     search_by: BookingSearchBy | None = None
     """Whether the range matches purchase date or activity date. Default: ``"purchaseDate"``."""
     product_id: str | None = None
@@ -405,6 +422,16 @@ class CreateBookingInput:
     one. When set (a valid order id, ``o_…``/``O-…``), the booking is added to
     that order via an amendment, and the returned :class:`CreatedBooking` carries
     that same ``order_id``. Omit to create the booking in its own new order."""
+    reseller_id: str | None = None
+    """Attach the booking to a reseller channel (or channel agent). Pass a channel
+    id (``chn_…``) or an agent id (``chnag_…``); resolve available ids via
+    ``get_reseller_service().get_all_channels()``. Sent as ``channelId`` on the
+    ``createQuoteV2`` quote; the resulting order inherits the channel snapshot, so
+    the created booking reads back with a matching :attr:`Booking.reseller_id`.
+
+    Validated against ``get_all_channels()`` before the booking is created — an
+    unknown id raises. Cannot be combined with :attr:`parent_order_id`. Omit for
+    a direct (non-reseller) booking."""
     promo_code: str | None = None
     """Promo code to apply to the booking's quote. When set to a non-empty string,
     it is sent on the ``createQuoteV2`` quote as an enabled promo code (the API

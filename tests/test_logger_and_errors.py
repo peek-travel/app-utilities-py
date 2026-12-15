@@ -8,6 +8,7 @@ from peek_app_utilities.errors import (
     AppUtilitiesError,
     CngApiError,
     CngPermissionError,
+    InvalidInputError,
     PeekGraphQLError,
     PeekHttpError,
     PiiAccessDisabledError,
@@ -46,11 +47,23 @@ def test_every_error_derives_from_the_package_base():
         PeekGraphQLError([{"message": "x"}]),
         PeekHttpError(500, "https://x", {"e": 1}),
         PiiAccessDisabledError("make_payment"),
+        InvalidInputError("bad", code="INVALID_CURRENCY", field="currency"),
         CngApiError(500, "body"),
         CngPermissionError([], None),
         AcmeApiError(502, "<html>"),
     ]
     assert all(isinstance(e, AppUtilitiesError) for e in errors)
+
+
+def test_invalid_input_error_carries_code_and_field_and_is_a_value_error():
+    err = InvalidInputError("bad currency", code="INVALID_CURRENCY", field="currency")
+    assert err.code == "INVALID_CURRENCY"
+    assert err.field == "currency"
+    assert str(err) == "bad currency"
+    # Backward-compatible with handlers that caught the old plain ValueError.
+    assert isinstance(err, ValueError)
+    # field is optional.
+    assert InvalidInputError("x", code="C").field is None
 
 
 def test_error_defaults_and_attributes():

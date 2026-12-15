@@ -67,6 +67,8 @@ from peek_app_utilities import (
     SeatmapService,
     SetMetaDataAttachmentInput,
     SetMetaDataGuestInput,
+    StandaloneAddOnSalesService,
+    StandaloneAddOnTimeRangeSearch,
     TimeslotService,
     UpdateEngineInput,
     UpsertOverridesInput,
@@ -219,6 +221,7 @@ class Ctx:
     reviews: ReviewService
     custom_questions: CustomQuestionService
     seatmaps: SeatmapService
+    standalone_addon_sales: StandaloneAddOnSalesService
     aclose: Callable[[], Awaitable[None]]
     """Closes the harness-owned HTTP client."""
 
@@ -268,6 +271,7 @@ def build_context(auth_token: str, *, full_customer_access: bool) -> Ctx:
     products = ProductService(client)
     account_users = AccountUserService(client)
     resource_pools = ResourcePoolService(client)
+    resellers = ResellerService(client)
     access_options = ResolvedAccessOptions(full_customer_access=full_customer_access)
     return Ctx(
         products=products,
@@ -278,7 +282,7 @@ def build_context(auth_token: str, *, full_customer_access: bool) -> Ctx:
             resource_pool_service=resource_pools,
             account_user_service=account_users,
         ),
-        resellers=ResellerService(client),
+        resellers=resellers,
         promo_codes=PromoCodeService(client),
         pricing=PricingService(client),
         daily_notes=DailyNoteService(client),
@@ -287,11 +291,15 @@ def build_context(auth_token: str, *, full_customer_access: bool) -> Ctx:
         bookings=BookingService(
             client,
             product_service=products,
+            reseller_service=resellers,
             options=BookingServiceOptions(access_options=access_options, integrator=integrator),
         ),
         reviews=ReviewService(client, access_options),
         custom_questions=CustomQuestionService(client),
         seatmaps=SeatmapService(client, access_options),
+        standalone_addon_sales=StandaloneAddOnSalesService(
+            client, full_customer_access=full_customer_access
+        ),
         aclose=http_client.aclose,
     )
 
@@ -514,6 +522,9 @@ REGISTRY: Final[Sequence[FnSpec]] = (
     FnSpec(name="assignable_bookings", group="seatmaps", desc="Confirmed bookings overlapping a range with their assignable tickets (guest names need --pii).", params=[p("product_id", S, "Activity id"), p("range_start", S, "Naive start, e.g. 2026-11-06T14:00:00"), p("range_end", S, "Naive end, e.g. 2026-11-06T15:00:00")], run=lambda c, a: c.seatmaps.assignable_bookings(a[0], a[1], a[2])),
     FnSpec(name="assign_tickets_to_seats", group="seatmaps", desc="Bulk-assign tickets to seats. Returns SUCCESS/PARTIAL/FAILED.", params=[p("assignments", J, 'SeatmapBlockAssignment[] JSON, e.g. [{"assignableId":"t_A1","blockId":"csb_A1"}]')], run=lambda c, a: c.seatmaps.assign_tickets_to_seats(from_dict_list(SeatmapBlockAssignment, a[0]))),
     FnSpec(name="delete_seat_assignments", group="seatmaps", desc="Delete seat assignments by id (asa_…). Returns the deleted assignments.", params=[p("assignment_ids", J, 'assignment id strings JSON, e.g. ["asa_9kQ2mNv","asa_7hL4pXw"]')], run=lambda c, a: c.seatmaps.delete_seat_assignments(list(a[0]))),
+
+    # standalone / add-on sales (SoldItem, SI-…)
+    FnSpec(name="search_standalone_addon_sales", group="standalone-addon-sales", desc="Standalone retail/POS, add-on, and charge sales (SI-…) by purchase date range (guest fields need --pii).", params=[p("input", J, "StandaloneAddOnTimeRangeSearch JSON, e.g. {\"start\":\"2026-01-01\",\"end\":\"2026-01-31\"}")], run=lambda c, a: c.standalone_addon_sales.search_by_time_range(from_dict(StandaloneAddOnTimeRangeSearch, a[0]))),
 )
 # fmt: on
 

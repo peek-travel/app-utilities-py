@@ -21,36 +21,43 @@ _SALES_ADDONS_PAGE_SIZE: Final = 100
 _ORDER_BY_DIRECTION_DESC: Final = "DESC"
 _ORDER_BY_FIELD_STARTS_AT: Final = "STARTS_AT"
 
-SALES_ADDONS_QUERY: Final = """
-  query Sales($after: String, $first: Int, $filter: SalesFilter!, $orderBy: SalesOrdering) {
-    sales(after: $after, first: $first, filter: $filter, orderBy: $orderBy) {
-      pageInfo { endCursor hasNextPage }
-      edges {
-        node {
-          order { id displayId }
-          ... on Booking {
+ADDON_ITEMS_FIELDS: Final = """
+  items {
+    id
+    refid
+    value { total { amount currency formatted } }
+    reservationStatus
+    options {
+      refid
+      reservationStatus
+      price { amount currency formatted }
+      itemOptionSnapshot { id name }
+      itemSnapshot { id name }
+    }
+  }
+"""
+"""The add-on ``items { … }`` selection on a ``Booking``. Shared by
+:data:`SALES_ADDONS_QUERY` (the ``list_addons`` path) and the bookings listing
+query (when ``include_addons`` is requested) so the two selections never drift."""
+
+SALES_ADDONS_QUERY: Final = f"""
+  query Sales($after: String, $first: Int, $filter: SalesFilter!, $orderBy: SalesOrdering) {{
+    sales(after: $after, first: $first, filter: $filter, orderBy: $orderBy) {{
+      pageInfo {{ endCursor hasNextPage }}
+      edges {{
+        node {{
+          order {{ id displayId }}
+          ... on Booking {{
             displayId
             id
             refid
             reservationStatus
-            items {
-              id
-              refid
-              value { total { amount currency formatted } }
-              reservationStatus
-              options {
-                refid
-                reservationStatus
-                price { amount currency formatted }
-                itemOptionSnapshot { id name }
-                itemSnapshot { id name }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
+            {ADDON_ITEMS_FIELDS}
+          }}
+        }}
+      }}
+    }}
+  }}
 """
 """Fetches the items and item options for a single booking matched by
 ``filter.searchString`` (the booking display id)."""

@@ -104,6 +104,23 @@ def parse_sale_node(node: Mapping[str, Any]) -> list[AddonItem]:
     return result
 
 
+def group_booking_addons(items: list[Mapping[str, Any]] | None) -> list[BookingAddon]:
+    """Groups raw add-on item nodes into clean :class:`BookingAddon`\\ s — the exact
+    grouping ``list_addons`` applies (combine options by option id, drop
+    fully-canceled add-ons). Shared by the ``list_addons`` path and the booking
+    listing's ``include_addons`` embed so both produce identical results.
+
+    The item nodes carry no booking-level context, so the resulting
+    :class:`BookingAddon`\\ s are built from the items alone."""
+    list_items = items if isinstance(items, list) else []
+    grouped: list[BookingAddon] = []
+    for item in parse_sale_node({"items": list_items}):
+        addon = to_booking_addon(item)
+        if addon is not None:
+            grouped.append(addon)
+    return grouped
+
+
 def to_booking_addon(item: AddonItem) -> BookingAddon | None:
     """Collapses one internal :class:`AddonItem` (already grouped by add-on item
     id) into a clean public :class:`BookingAddon`. All of the item's options must

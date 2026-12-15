@@ -32,6 +32,7 @@ def _from_channel_node(node: ChannelNode) -> Channel:
 
 def _from_agent_node(node: AgentNode) -> Agent:
     return Agent(
+        id=node.get("id") or "",
         email=node.get("email"),
         name=node.get("name") or "",
         internal_notes=node.get("internalNotes"),

@@ -182,11 +182,12 @@ With `full_customer_access` **off** (the default):
   code/GDPR + custom field responses — guests keep only ids and
   participation/opt-in flags), booking custom question answers, the customer
   `portal_url`, the guest identity fields inside booking metadata, review
-  reviewer `customer_name`/`customer_email`, and the primary-guest `guest_name`
+  reviewer `customer_name`/`customer_email`, the primary-guest `guest_name`
   on seat occupancy reads (`get_seat_map_assignments` / `assignable_bookings`;
-  staff names are not gated). Waiver webhooks (a fixed payload
-  with no query to trim) instead have `guest_name` (→ `None`) and `file_url`
-  (→ `""`) redacted at parse time.
+  staff names are not gated), and the standalone/add-on sale primary-guest fields
+  (`StandaloneAddOnSalesService` — `primary_guest_name`/`_email`/`_phone`).
+  Waiver webhooks (a fixed payload with no query to trim) instead have
+  `guest_name` (→ `None`) and `file_url` (→ `""`) redacted at parse time.
 - **Payment / booking-modification operations are disabled** —
   `get_payments_on_file`, `make_payment`, `refund`, `create_invoice_link`,
   `add_addon`, and `remove_addon` raise `PiiAccessDisabledError` before any

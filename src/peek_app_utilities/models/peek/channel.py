@@ -9,6 +9,8 @@ from dataclasses import dataclass
 class Agent:
     """An agent (contact) belonging to a :class:`Channel`."""
 
+    id: str
+    """Unique identifier."""
     email: str | None
     """Email address, or ``None``."""
     name: str

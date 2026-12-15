@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any, Final
 
+from peek_app_utilities.internal.peek.bookings.addon_converter import group_booking_addons
 from peek_app_utilities.internal.peek.bookings.booking_queries import normalize_booking_id
 from peek_app_utilities.models.peek.booking import (
     Booking,
@@ -104,6 +105,7 @@ def from_booking_node(
     node: RawNode | None,
     include_guests: bool = False,
     include_price_breakdown: bool = False,
+    include_addons: bool = False,
 ) -> Booking:
     """Converts a raw booking node into a :class:`Booking`."""
     data = _mapping(node)
@@ -201,6 +203,7 @@ def from_booking_node(
         taxes=breakdown("taxes"),
         tips_breakdown=breakdown("tips"),
         guests=convert_guests(data) if include_guests else None,
+        addons=group_booking_addons(data.get("items")) if include_addons else None,
     )
 
 

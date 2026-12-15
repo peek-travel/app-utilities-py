@@ -16,6 +16,7 @@ from peek_app_utilities.models.peek.resource_pool import ResourcePool, ResourceP
 def empty_pool_node() -> dict[str, Any]:
     return {
         "id": "",
+        "legacyId": None,
         "name": "",
         "imageUrl": None,
         "mode": "",
@@ -36,6 +37,7 @@ def test_maps_a_full_resource_pool_node():
     full = response(
         {
             "id": "pool-1",
+            "legacyId": "legacy-1",
             "name": "Ada",
             "imageUrl": "https://img/ada.png",
             "mode": "ACTIVITY",
@@ -51,6 +53,7 @@ def test_maps_a_full_resource_pool_node():
     assert from_resource_pools_response(full) == [
         ResourcePool(
             id="pool-1",
+            legacy_id="legacy-1",
             name="Ada",
             image_url="https://img/ada.png",
             mode="ACTIVITY",
@@ -68,6 +71,7 @@ def test_applies_none_empty_defaults_and_a_none_account_user():
     assert from_resource_pools_response(response(empty_pool_node())) == [
         ResourcePool(
             id="",
+            legacy_id=None,
             name="",
             image_url=None,
             mode="",

@@ -1,5 +1,6 @@
 import pytest
 
+from peek_app_utilities.errors import InvalidInputError
 from peek_app_utilities.internal.peek.memberships.membership_service import MembershipService
 from peek_app_utilities.models.peek.membership import (
     Membership,
@@ -206,35 +207,54 @@ async def test_purchase_raises_when_the_order_is_missing(gql):
 
 
 @pytest.mark.parametrize(
-    ("input", "pattern"),
+    ("input", "pattern", "field", "code"),
     [
         (
             MembershipPurchaseInput(membership_variant_id="", email="a@b.co"),
             "membershipVariantId is required",
+            "membershipVariantId",
+            "MISSING_REQUIRED_FIELD",
         ),
-        (MembershipPurchaseInput(membership_variant_id="mv", email=""), "email is required"),
-        (MembershipPurchaseInput(membership_variant_id="mv", email="bad"), "email is invalid"),
+        (
+            MembershipPurchaseInput(membership_variant_id="mv", email=""),
+            "email is required",
+            "email",
+            "MISSING_REQUIRED_FIELD",
+        ),
+        (
+            MembershipPurchaseInput(membership_variant_id="mv", email="bad"),
+            "email is invalid",
+            "email",
+            "INVALID_EMAIL",
+        ),
         (
             MembershipPurchaseInput(membership_variant_id="mv", email="a@b.co", country="USA"),
             "country is invalid",
+            "country",
+            "INVALID_COUNTRY",
         ),
         (
             MembershipPurchaseInput(membership_variant_id="mv", email="a@b.co", phone="abc!"),
             "phone is invalid",
+            "phone",
+            "INVALID_PHONE",
         ),
     ],
 )
-async def test_purchase_rejects_invalid_input(gql, input, pattern):
-    with pytest.raises(ValueError, match=pattern):
+async def test_purchase_rejects_invalid_input(gql, input, pattern, field, code):
+    with pytest.raises(InvalidInputError) as excinfo:
         await MembershipService(gql).purchase(input)
+    assert excinfo.match(pattern)
+    assert excinfo.value.field == field
+    assert excinfo.value.code == code
     assert gql.calls == []
 
 
-async def test_purchase_joins_every_validation_error_into_one_message(gql):
-    with pytest.raises(ValueError) as excinfo:
+async def test_purchase_raises_one_field_at_a_time(gql):
+    # Several fields are invalid; the first failing check wins (no combined message).
+    with pytest.raises(InvalidInputError) as excinfo:
         await MembershipService(gql).purchase(
             MembershipPurchaseInput(membership_variant_id=" ", email="  ", country="usa")
         )
-    assert str(excinfo.value) == (
-        "membershipVariantId is required, email is required, country is invalid"
-    )
+    assert str(excinfo.value) == "membershipVariantId is required"
+    assert excinfo.value.field == "membershipVariantId"

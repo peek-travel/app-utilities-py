@@ -197,7 +197,11 @@ build their own URL/headers/body, log their own "Making … request" line, and
 pass a per-response `on_response` coroutine that handles the transport-specific
 success/error parsing. Responsibilities:
 
-- Builds the endpoint URL as `join_url(base_api_url, endpoints.path_for(endpoint_name))`.
+- Builds the endpoint URL as `join_url(base_api_url, endpoints.path_for(endpoint_name))`,
+  then appends the SDK identification query param (`?sdk=py-<version>`, or `&`
+  when the URL already carries a query — `SDK_QUERY_STRING` from `sdk_headers.py`)
+  so the gateway can attribute traffic from the URL as well as the header. Only
+  the Peek GraphQL client appends it; CNG/ACME REST are unaffected.
   Today every operation routes through the single `sales` endpoint
   (`gateway_endpoints.py`), whose slug is `peek_backoffice_api-v1` in registry
   modes and empty (the `sales` segment itself) on the legacy v1 gateway.
@@ -223,9 +227,10 @@ success/error parsing. Responsibilities:
 All three transports (Peek `GraphQLClient`, CNG and ACME `RestClient`) send
 `x-peek-sdk: py-<version>` on every request so the downstream platforms can
 attribute traffic to this package and its version (the TypeScript package sends
-`js-<version>`). The module exports `SDK_HEADER_NAME`, `SDK_VERSION`, and the
-precomputed `SDK_HEADER_VALUE`; it is internal and not re-exported from
-`__init__.py`.
+`js-<version>`). The module exports `SDK_HEADER_NAME`, `SDK_VERSION`, the
+precomputed `SDK_HEADER_VALUE`, and `SDK_QUERY_STRING` (the `sdk=py-<version>`
+query param the Peek `GraphQLClient` appends to every request URL); it is
+internal and not re-exported from `__init__.py`.
 
 The version is a **static literal**, not an `importlib.metadata` lookup, so the
 header is correct from a source checkout and costs nothing at import time.
@@ -282,8 +287,9 @@ Each resource follows the same **three-file triad**:
 
 Resources: `products`, `custom_questions`, `account_users`, `resource_pools`,
 `timeslots`, `resellers`, `promo_codes`, `pricing`, `daily_notes`,
-`availability`, `memberships`, `bookings`, `reviews`, `seatmaps`, plus the
-webhook-only `waivers` and `installs`. Clean data shapes are split by brand:
+`availability`, `memberships`, `bookings`, `reviews`, `seatmaps`,
+`standalone_addon_sales`, plus the webhook-only `waivers` and `installs`. Clean
+data shapes are split by brand:
 Peek models in `models/peek/`, CNG models in `models/cng/`, ACME models in
 `models/acme/`. One small resource (`promo_codes`) folds its converter functions
 into the `*_queries.py` module rather than a separate file; the purity rule
@@ -397,6 +403,41 @@ The service validates up front — non-empty sequence, each id prefixed `asa_`
 now-deleted assignments, for reloading state), while any other member (e.g.
 `AssignBlocksErrorInvalidBlockCount`) raises the exported `SeatmapDeleteError`
 carrying the API `message`.
+
+`standalone_addon_sales` is its own resource triad under
+`internal/peek/standalone_addon_sales/` — `standalone_addon_sale_queries.py`
+(the `... on SoldItem` selection, variables, and raw nodes; reuses
+`build_sales_query` from the bookings module for the shared `sales(...)`
+envelope), the pure `standalone_addon_sale_converter.py`, and
+`StandaloneAddOnSalesService` (`get_standalone_addon_sales_service()`). Its one
+read, `search_by_time_range(StandaloneAddOnTimeRangeSearch(start, end))`, returns
+`list[StandaloneAddOnSale]` — the `SoldItem` sale type (standalone retail/POS
+sales, booking add-ons, and charges, display id `SI-…`), which `BookingService`
+never returns. The filter is a spare top-level `SalesFilter` carrying only
+`types` (`TOP_LEVEL_ITEM`/`ITEM`/`CHARGE`) and `purchasedAtRangeUtc` —
+deliberately never a `bookingFilter` or `primaryGuestEmail`, both of which
+silently drop non-booking sale types. The model mirrors `Booking` where the
+concepts align and adds `for_booking_id` (`None` for a standalone sale, the
+parent `B-…` for an add-on). Primary-guest fields are PII, gated by
+`full_customer_access` at the query-builder layer like bookings; the service
+takes the resolved flag directly from `PeekAccessService`.
+
+Time-range reads share one validation/normalization module,
+`internal/peek/search_date_range.py` (`validate_search_range`,
+`normalize_search_date`): both `BookingService.search_by_time_range` and
+`StandaloneAddOnSalesService.search_by_time_range` run it to enforce real dates,
+a strict start-day-before-end-day ordering, and a 28-day
+(`MAX_SEARCH_RANGE_DAYS`) span cap, and to normalize each bound to canonical UTC
+`YYYY-MM-DDTHH:MM:SS` before the request. Violations raise the exported
+`InvalidInputError` (`errors.py`) — a `ValueError` **and** `AppUtilitiesError`
+subclass carrying a stable `.code` and optional `.field`, raised before any
+network call. The SDK's other input-convention checks (booking id/order
+id/currency/amount/payment ids, the booking `search_by` enum, guest
+email/phone/country on `create`, the timeslot `get_for_day` date/filter, and
+every `MembershipService.purchase` field) now raise `InvalidInputError` too;
+`BookingService` additionally exposes pure pre-flight validators
+(`validate_create_input`, `validate_make_payment_input`, `validate_refund_input`)
+that the mutating methods call internally.
 
 `ProductService` exposes three top-level product filters in addition to the
 combined `get_all_products()`:
@@ -787,9 +828,13 @@ Recurring patterns inside services:
   by their existing refids (pure `build_cancellation`), marking the parent
   add-on canceled only when all of its options end up canceled. Both finish by
   re-listing and returning the booking's refreshed add-ons.
-- **Input validation** lives in the service and raises `ValueError` (3-letter
-  currency, positive-integer quantities, allowed payment sources, etc.).
-  `normalize_booking_id` lowercases and converts `-` → `_`. Every booking/order
+- **Input validation** lives in the service. The input-convention checks (id
+  formats, currency, amount, payment sources, the time-range bounds and
+  `search_by`, guest contact fields) raise the exported `InvalidInputError` — a
+  `ValueError` subclass carrying a stable `.code`/`.field`, raised before any
+  network call — so an `except ValueError` keeps working while a consumer can map
+  to a 400. (The non-input `ValueError`s for mutation-response failures are
+  unchanged.) `normalize_booking_id` lowercases and converts `-` → `_`. Every booking/order
   id accepted as a parameter is format-checked **before** normalization by
   `assert_booking_id`/`assert_order_id`: an id is valid only as a lowercase db id
   with `_` (`b_abc123` / `o_abc123`) or an uppercase display id with `-`
@@ -810,9 +855,9 @@ it is an object rather than a bare boolean so future cross-cutting flags slot in
 without changing any downstream signatures. `PeekAccessService` resolves it once
 (`resolve_access_options`, which fills defaults into a `ResolvedAccessOptions`)
 and threads the resolved value into the resource services that read customer
-data (`BookingService` via `BookingServiceOptions`, `ReviewService` and
-`SeatmapService` directly). CNG/ACME accept the field but have no PII surface,
-so it is inert there.
+data (`BookingService` via `BookingServiceOptions`, `ReviewService`,
+`SeatmapService`, and `StandaloneAddOnSalesService` directly). CNG/ACME accept
+the field but have no PII surface, so it is inert there.
 
 When `full_customer_access` is `False` (the default), two things happen:
 
@@ -843,6 +888,11 @@ When `full_customer_access` is `False` (the default), two things happen:
      `notes`, and staff (`AccountUser`) names always stay; the plain
      `get_seatmap_for_product` / `get_seatmap_ids_for_product` reads select no
      customer data at all.
+   - **Standalone/add-on sales** (`standalone_addon_sale_queries.py`): the
+     `... on SoldItem` selection omits the `primaryGuest { name email phone }`
+     block, so a `StandaloneAddOnSale`'s `primary_guest_name` is `""` and
+     `primary_guest_email`/`primary_guest_phone` are `None`. The sale ids,
+     item/option snapshots, value/balance, order, and reseller id always stay.
    - **Waivers** (`parse_waiver_webhook`): the webhook delivers a *fixed*
      payload with no selection to trim, so this is the one place filtering is
      applied at parse time — the participant `guest_name` becomes `None` and the
@@ -875,8 +925,12 @@ factory (+ its `InstallAccessTarget` / `InstallAccessConfig` /
 `platform`, wired to its `api_url`), `AccessOptions` (see §4b), each resource
 service class (and the options/result types callers need:
 `AccountUserServiceOptions`, `BookingServiceOptions`, `ProductServiceOptions`,
-`PromoCodeServiceOptions`, `AddAddonInput`, `CancelBookingResult`), all
-data-model dataclasses and `Literal` aliases (including `PeekAuthTokenClaims`,
+`PromoCodeServiceOptions`, `AddAddonInput`, `CancelBookingResult`,
+`StandaloneAddOnTimeRangeSearch`), all data-model dataclasses and `Literal`
+aliases (including the standalone/add-on sale models — `StandaloneAddOnSale`,
+`SoldItemSnapshot`, `SoldItemOptionSnapshot`, `SoldItemOptionQuantity`,
+`SoldItemValue`, `SoldItemOrder`, `SoldItemOrderAgent`,
+`SoldItemChannelSnapshot`; `PeekAuthTokenClaims`,
 `PeekAuthTokenUser`, `PeekPlatform`/`PEEK_PLATFORMS`, `InstallWebhook`,
 `InstallStatus`/`INSTALL_STATUSES`, `Waiver`, the shared `Money`, the
 `CustomQuestion` models, the seatmap models — `Seatmap`/`SeatmapZone`/
@@ -891,6 +945,7 @@ protocol + `noop_logger` + `logging_adapter`, the three webhook parsers
 (`parse_booking_webhook`, `parse_waiver_webhook`, `parse_install_webhook`), and
 the typed error classes (`AppUtilitiesError`, `AdminAccountRequiredError`,
 `RateLimitError`, `PeekGraphQLError`, `PeekHttpError`, `PiiAccessDisabledError`,
+`InvalidInputError` (also a `ValueError`),
 `UnknownSeatmapDisplayTypeError`, `UnknownSeatmapBlockStatusError`,
 `UnknownSeatmapAssignmentParentError`, `SeatmapDeleteError`,
 `InstallWebhookError` (subclasses PyJWT's `jwt.InvalidTokenError`; + its

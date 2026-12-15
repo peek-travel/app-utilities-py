@@ -21,6 +21,7 @@ def from_resource_pools_response(response: ResourcePoolsResponse | None) -> list
 def _from_resource_pool_node(pool: ResourcePoolNode) -> ResourcePool:
     return ResourcePool(
         id=pool.get("id") or "",
+        legacy_id=pool.get("legacyId"),
         name=pool.get("name") or "",
         image_url=pool.get("imageUrl"),
         mode=pool.get("mode") or "",

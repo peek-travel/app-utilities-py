@@ -9,8 +9,10 @@ account-user services to resolve guides before issuing the allocation request.
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any, Final
 
+from peek_app_utilities.errors import InvalidInputError
 from peek_app_utilities.internal.peek.account_users.account_user_service import (
     AccountUserService,
 )
@@ -62,8 +64,18 @@ ERROR_INVALID_ACTION: Final = "Invalid action. Must be either assign or unassign
 ERROR_GUIDE_NOT_FOUND: Final = "Guide not found"
 ERROR_UNKNOWN: Final = "Unknown error"
 
+ERROR_INVALID_DATE: Final = "date must be a calendar day (YYYY-MM-DD)"
+CODE_INVALID_DATE: Final = "INVALID_DATE"
+CODE_INVALID_FILTER: Final = "INVALID_FILTER"
+
 _TIMESLOT_ID_SEPARATOR: Final = "|"
 _DATE_TIME_SEPARATOR: Final = "T"
+_DATE_ONLY_REGEX: Final = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+VALID_TIMESLOT_FILTERS: Final[tuple[TimeslotFilter, ...]] = (
+    "all",
+    "withBookings",
+    "withoutBookings",
+)
 
 
 class TimeslotService:
@@ -85,10 +97,12 @@ class TimeslotService:
         ``YYYY-MM-DD`` string (any time component is dropped); ``filter`` defaults
         to ``"all"``."""
         resolved_filter = filter if filter is not None else DEFAULT_FILTER
+        normalized_date = _normalize_date(date)
+        _assert_timeslot_filter(resolved_filter)
         body = await self._client.request(
             SALES_ENDPOINT,
             TIMESLOTS_QUERY,
-            build_timeslot_variables(product_id, _normalize_date(date), resolved_filter),
+            build_timeslot_variables(product_id, normalized_date, resolved_filter),
         )
         success = _data(body).get("timeslots") or {}
         return from_timeslot_nodes(success.get("timeslots") or [], product_id)
@@ -199,5 +213,20 @@ def _extract_product_id(timeslot_id: str) -> str:
 
 
 def _normalize_date(date: str) -> str:
-    """Timeslot day queries expect a ``YYYY-MM-DD`` date; drop any time component."""
-    return date.split(_DATE_TIME_SEPARATOR)[0]
+    """Collapses an ISO datetime to its calendar day and validates the result is
+    a ``YYYY-MM-DD`` date. Raises :class:`InvalidInputError` ``INVALID_DATE``
+    otherwise."""
+    day = (date or "").split(_DATE_TIME_SEPARATOR)[0]
+    if not _DATE_ONLY_REGEX.match(day):
+        raise InvalidInputError(ERROR_INVALID_DATE, field="date", code=CODE_INVALID_DATE)
+    return day
+
+
+def _assert_timeslot_filter(filter: TimeslotFilter) -> None:
+    """Raises :class:`InvalidInputError` ``INVALID_FILTER`` for an unknown filter."""
+    if filter not in VALID_TIMESLOT_FILTERS:
+        raise InvalidInputError(
+            f"filter must be one of {', '.join(VALID_TIMESLOT_FILTERS)}",
+            field="filter",
+            code=CODE_INVALID_FILTER,
+        )
