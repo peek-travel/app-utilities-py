@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, Final
 from uuid import uuid4
 
 from peek_app_utilities.access_options import ResolvedAccessOptions
-from peek_app_utilities.errors import PiiAccessDisabledError
+from peek_app_utilities.errors import InvalidInputError, PiiAccessDisabledError
 from peek_app_utilities.internal.peek.bookings.addon_converter import (
     AddonItem,
     parse_sale_node,
@@ -41,6 +41,7 @@ from peek_app_utilities.internal.peek.bookings.booking_queries import (
     CREATE_ORDER_FROM_QUOTE_MUTATION,
     CREATE_QUOTE_FROM_ORDER_MUTATION,
     CREATE_QUOTE_V2_MUTATION,
+    SEARCH_BY_ACTIVITY_DATE,
     SEARCH_BY_PURCHASE_DATE,
     UPDATE_BOOKING_CHECKIN_MUTATION,
     UPDATE_OPERATOR_NOTES_MUTATION,
@@ -73,10 +74,13 @@ from peek_app_utilities.internal.peek.bookings.payments_on_file_converter import
 )
 from peek_app_utilities.internal.peek.gateway_endpoints import SALES_ENDPOINT
 from peek_app_utilities.internal.peek.graphql_client import GraphQLBody, GraphQLClient
+from peek_app_utilities.internal.peek.search_date_range import validate_search_range
 from peek_app_utilities.models.peek.booking import (
     Booking,
     BookingReadOptions,
+    BookingSearchBy,
     BookingTimeRangeSearch,
+    CreateBookingGuest,
     CreateBookingInput,
     CreatedBooking,
     Guest,
@@ -104,6 +108,7 @@ from peek_app_utilities.models.peek.product import ADD_ON_PRODUCT_TYPE
 
 if TYPE_CHECKING:
     from peek_app_utilities.internal.peek.products.product_service import ProductService
+    from peek_app_utilities.internal.peek.resellers.reseller_service import ResellerService
 
 DEFAULT_PAGE_SIZE: Final = 50
 """Default page size for cursor-paginated bookings."""
@@ -197,8 +202,43 @@ ERROR_AVAILABILITY_TIME_ID_REQUIRED: Final = "availabilityTimeId is required"
 ERROR_TICKETS_REQUIRED: Final = "at least one ticket is required"
 ERROR_TICKET_INVALID: Final = "each ticket requires a resourceOptionId and a positive quantity"
 ERROR_GUEST_NAME_REQUIRED: Final = "guest name is required"
+ERROR_GUEST_EMAIL_INVALID: Final = "guest email is invalid"
+ERROR_GUEST_PHONE_INVALID: Final = "guest phone is invalid"
+ERROR_GUEST_COUNTRY_INVALID: Final = "guest country must be a 2-letter country code"
 ERROR_IDEMPOTENCY_KEY_REQUIRED_FOR_PAID: Final = "idempotencyKey is required when markAsPaid is set"
+ERROR_RESELLER_WITH_PARENT_ORDER: Final = (
+    "resellerId cannot be combined with parentOrderId: attaching to an existing order "
+    "takes the amendment path and would drop the reseller"
+)
+ERROR_SEARCH_BY_INVALID: Final = (
+    f'searchBy must be "{SEARCH_BY_PURCHASE_DATE}" or "{SEARCH_BY_ACTIVITY_DATE}"'
+)
+# `resellerId '<id>' is not a known reseller channel or agent` — the id is interpolated.
+ERROR_UNKNOWN_RESELLER_PREFIX: Final = "resellerId '"
+ERROR_UNKNOWN_RESELLER_SUFFIX: Final = "' is not a known reseller channel or agent"
 _ERROR_NON_EMPTY_STRING_SUFFIX: Final = " is required and must be a non-empty string"
+
+# Stable InvalidInputError codes for client-input violations (400-mappable).
+CODE_MISSING_REQUIRED: Final = "MISSING_REQUIRED_FIELD"
+CODE_INVALID_BOOKING_ID: Final = "INVALID_BOOKING_ID"
+CODE_INVALID_ORDER_ID: Final = "INVALID_ORDER_ID"
+CODE_INVALID_CURRENCY: Final = "INVALID_CURRENCY"
+CODE_INVALID_AMOUNT: Final = "INVALID_AMOUNT"
+CODE_INVALID_PAYMENT_SOURCE: Final = "INVALID_PAYMENT_SOURCE"
+CODE_INVALID_PAYMENT_ID: Final = "INVALID_PAYMENT_ID"
+CODE_IDEMPOTENCY_REQUIRED: Final = "IDEMPOTENCY_KEY_REQUIRED"
+CODE_INVALID_SEARCH_BY: Final = "INVALID_SEARCH_BY"
+CODE_INVALID_EMAIL: Final = "INVALID_EMAIL"
+CODE_INVALID_PHONE: Final = "INVALID_PHONE"
+CODE_INVALID_COUNTRY: Final = "INVALID_COUNTRY"
+CODE_PROMO_WITH_PARENT_ORDER: Final = "PROMO_CODE_WITH_PARENT_ORDER"
+CODE_RESELLER_WITH_PARENT_ORDER: Final = "RESELLER_WITH_PARENT_ORDER"
+CODE_UNKNOWN_RESELLER: Final = "UNKNOWN_RESELLER"
+
+# Guest contact-field patterns (§ guest validation).
+_GUEST_EMAIL_RE: Final = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+_GUEST_PHONE_RE: Final = re.compile(r"^[0-9+\s()\-.]+$")
+_GUEST_COUNTRY_RE: Final = re.compile(r"^[A-Z]{2}$", re.IGNORECASE)
 
 # The fixed `fieldName` values the metadata upsert accepts — one per setter.
 META_FIELD_GUEST: Final = "guest"
@@ -284,10 +324,12 @@ class BookingService:
         client: GraphQLClient,
         *,
         product_service: ProductService,
+        reseller_service: ResellerService,
         options: BookingServiceOptions,
     ) -> None:
         self._client = client
         self._product_service = product_service
+        self._reseller_service = reseller_service
         self._page_size = options.page_size if options.page_size is not None else DEFAULT_PAGE_SIZE
         # Whether customer PII is requested and payment operations are allowed.
         self._full_customer_access = options.access_options.full_customer_access
@@ -322,36 +364,48 @@ class BookingService:
         assert_booking_id(booking_id)
         include_guests = bool(options and options.include_guests)
         include_price_breakdown = bool(options and options.include_price_breakdown)
+        include_addons = bool(options and options.include_addons)
 
         body = await self._request(
             build_bookings_listing_query(
-                include_guests, include_price_breakdown, self._full_customer_access
+                include_guests, include_price_breakdown, self._full_customer_access, include_addons
             ),
             self._single_booking_variables(booking_id),
         )
         edges = _sales_edges(body)
         if not edges:
             return None
-        return from_booking_node(edges[0].get("node"), include_guests, include_price_breakdown)
+        return from_booking_node(
+            edges[0].get("node"), include_guests, include_price_breakdown, include_addons
+        )
 
     async def search_by_time_range(self, search: BookingTimeRangeSearch) -> list[Booking]:
-        """Returns all bookings matching a time range (paginated)."""
+        """Returns all bookings matching a time range (paginated).
+
+        :raises InvalidInputError: when ``start``/``end`` are not valid dates, the
+            start day is not before the end day, the span exceeds 28 days, or
+            ``search_by`` is an unknown value — all validated before any request
+        """
+        start, end = validate_search_range(search.start, search.end)
+        search_by = _assert_search_by(search.search_by)
         include_guests = bool(search.include_guests)
         include_price_breakdown = bool(search.include_price_breakdown)
+        include_addons = bool(search.include_addons)
         return await self._fetch_paginated(
             build_bookings_listing_query(
-                include_guests, include_price_breakdown, self._full_customer_access
+                include_guests, include_price_breakdown, self._full_customer_access, include_addons
             ),
             {
-                "start_date_time": search.start,
-                "end_date_time": search.end,
-                "search_by": search.search_by or SEARCH_BY_PURCHASE_DATE,
+                "start_date_time": start,
+                "end_date_time": end,
+                "search_by": search_by,
                 "product_id": search.product_id,
                 "email": search.email,
                 "search_string": search.search_string,
             },
             include_guests,
             include_price_breakdown,
+            include_addons,
         )
 
     async def search_by_timeslot(
@@ -360,13 +414,15 @@ class BookingService:
         """Returns all bookings on a timeslot (paginated)."""
         include_guests = bool(options and options.include_guests)
         include_price_breakdown = bool(options and options.include_price_breakdown)
+        include_addons = bool(options and options.include_addons)
         return await self._fetch_paginated(
             build_bookings_listing_query(
-                include_guests, include_price_breakdown, self._full_customer_access
+                include_guests, include_price_breakdown, self._full_customer_access, include_addons
             ),
             {"timeslot_id": timeslot_id},
             include_guests,
             include_price_breakdown,
+            include_addons,
         )
 
     async def get_guests(self, booking_id: str) -> list[Guest]:
@@ -928,16 +984,23 @@ class BookingService:
         ``ProductService`` and ``availability_time_id`` from
         ``AvailabilityService.get_availability_times``.
 
-        :raises ValueError: when ``activity_id``, ``availability_time_id``, a
+        :raises InvalidInputError: when ``activity_id``, ``availability_time_id``, a
             ticket ``resource_option_id``/positive ``quantity``, or the guest
-            ``name`` is missing; when ``mark_as_paid`` is set without an
-            ``idempotency_key``; when ``promo_code`` is combined with
-            ``parent_order_id`` (the amendment path creates no quote); when
-            ``list_price`` is malformed; when ``require_required_questions`` is
-            set and a required custom question is left unanswered; or when the
-            quote/order mutations fail
+            ``name`` is missing; when the guest ``email``/``phone``/``country`` is
+            malformed; when ``mark_as_paid`` is set without an ``idempotency_key``;
+            when ``promo_code`` or ``reseller_id`` is combined with
+            ``parent_order_id`` (the amendment path creates no quote); or when
+            ``reseller_id`` is not a known channel/agent (``.field`` / ``.code``
+            name the violation)
+        :raises ValueError: when ``list_price`` is malformed; when
+            ``require_required_questions`` is set and a required custom question is
+            left unanswered; or when the quote/order mutations fail
         """
         _validate_create_input(booking)
+
+        # A reseller id, when supplied, must name a real channel/agent on this
+        # account — reject an unknown one before any quote exists.
+        await self._validate_reseller_id(booking.reseller_id)
 
         # Split the optional list price across the tickets up front — a malformed
         # amount raises here, before any quote exists.
@@ -1002,6 +1065,10 @@ class BookingService:
             return await self._create_via_amend(booking, booking_quote)
 
         quote_input: WirePayload = {"bookingQuotes": [booking_quote]}
+        if booking.reseller_id:
+            # The order minted from this quote inherits the channel snapshot, so
+            # the created booking reads back with a matching `reseller_id`.
+            quote_input["channelId"] = booking.reseller_id
         promo_code = _resolve_promo_code(booking)
         if promo_code:
             # The API validates and prices the code; we mint a fresh refid per
@@ -1184,6 +1251,23 @@ class BookingService:
             raise ValueError(ERROR_MARK_PAID_FAILED)
         return str(transaction_id)
 
+    async def _validate_reseller_id(self, reseller_id: str | None) -> None:
+        """Validates ``reseller_id`` against the account's reseller channels and
+        their agents. A ``None``/empty id is a no-op (a direct booking). An unknown
+        id raises :class:`InvalidInputError` before any quote is created; a known
+        channel id (``chn_…``) or agent id (``chnag_…``) passes."""
+        if not reseller_id:
+            return
+        channels = await self._reseller_service.get_all_channels()
+        valid_ids = {channel.id for channel in channels}
+        valid_ids.update(agent.id for channel in channels for agent in channel.agents)
+        if reseller_id not in valid_ids:
+            raise InvalidInputError(
+                f"{ERROR_UNKNOWN_RESELLER_PREFIX}{reseller_id}{ERROR_UNKNOWN_RESELLER_SUFFIX}",
+                field="resellerId",
+                code=CODE_UNKNOWN_RESELLER,
+            )
+
     async def _resolve_activity_currency(self, activity_id: str) -> str:
         """Resolves an activity's ISO currency via the product service, falling
         back to :data:`DEFAULT_CURRENCY` when the activity (or its currency) can't
@@ -1208,12 +1292,32 @@ class BookingService:
             raise ValueError(ERROR_ADDON_NOT_FOUND)
         return matched.product_id
 
+    def validate_create_input(self, booking: CreateBookingInput) -> None:
+        """Validates :meth:`create` input, raising :class:`InvalidInputError` before
+        any network call. Exposed for a dry-run pre-flight; ``create`` runs it
+        internally. Does not perform the reseller-channel membership check (that
+        needs a network read) — ``create`` does that separately."""
+        _validate_create_input(booking)
+
+    def validate_make_payment_input(self, payment: MakePaymentInput) -> None:
+        """Validates :meth:`make_payment` input, raising :class:`InvalidInputError`
+        before any network call. Exposed for a dry-run pre-flight; ``make_payment``
+        runs it internally."""
+        _validate_payment_input(payment)
+
+    def validate_refund_input(self, refund: RefundInput) -> None:
+        """Validates :meth:`refund` input, raising :class:`InvalidInputError` before
+        any network call. Exposed for a dry-run pre-flight; ``refund`` runs it
+        internally."""
+        _validate_refund_input(refund)
+
     async def _fetch_paginated(
         self,
         query: str,
         base_params: Mapping[str, Any],
         include_guests: bool,
         include_price_breakdown: bool,
+        include_addons: bool = False,
     ) -> list[Booking]:
         bookings: list[Booking] = []
         after: str | None = None
@@ -1227,7 +1331,9 @@ class BookingService:
             sales = _data(body).get("sales") or {}
             for edge in sales.get("edges") or []:
                 bookings.append(
-                    from_booking_node(edge.get("node"), include_guests, include_price_breakdown)
+                    from_booking_node(
+                        edge.get("node"), include_guests, include_price_breakdown, include_addons
+                    )
                 )
 
             page_info = sales.get("pageInfo") or {}
@@ -1269,7 +1375,9 @@ def _validate_payment_input(payment: MakePaymentInput) -> None:
         not source_id.startswith(_PAYMENT_SOURCE_PREFIX)
         and source_id not in _ALLOWED_PAYMENT_SOURCE_IDS
     ):
-        raise ValueError(ERROR_PAYMENT_SOURCE_INVALID)
+        raise InvalidInputError(
+            ERROR_PAYMENT_SOURCE_INVALID, field="paymentSourceId", code=CODE_INVALID_PAYMENT_SOURCE
+        )
     assert_amount(payment.amount)
     assert_currency(payment.currency)
     assert_idempotency_key(payment.idempotency_key)
@@ -1278,7 +1386,9 @@ def _validate_payment_input(payment: MakePaymentInput) -> None:
 
 def _validate_refund_input(refund: RefundInput) -> None:
     if not refund.payment_id or not refund.payment_id.startswith(_PAYMENT_ID_PREFIX):
-        raise ValueError(ERROR_PAYMENT_ID_INVALID)
+        raise InvalidInputError(
+            ERROR_PAYMENT_ID_INVALID, field="paymentId", code=CODE_INVALID_PAYMENT_ID
+        )
     assert_amount(refund.amount)
     assert_currency(refund.currency)
     assert_idempotency_key(refund.idempotency_key)
@@ -1292,18 +1402,22 @@ def assert_amount(amount: str) -> None:
     except ValueError:
         parsed = math.nan
     if math.isnan(parsed):
-        raise ValueError(ERROR_AMOUNT_INVALID)
+        raise InvalidInputError(ERROR_AMOUNT_INVALID, field="amount", code=CODE_INVALID_AMOUNT)
 
 
 def assert_currency(currency: str) -> None:
     """Raises unless ``currency`` is a 3-letter uppercase code."""
     if not currency or not _CURRENCY_CODE_RE.fullmatch(currency):
-        raise ValueError(ERROR_CURRENCY_INVALID)
+        raise InvalidInputError(
+            ERROR_CURRENCY_INVALID, field="currency", code=CODE_INVALID_CURRENCY
+        )
 
 
 def assert_idempotency_key(idempotency_key: str | None) -> None:
     if not idempotency_key:
-        raise ValueError(ERROR_IDEMPOTENCY_KEY_REQUIRED)
+        raise InvalidInputError(
+            ERROR_IDEMPOTENCY_KEY_REQUIRED, field="idempotencyKey", code=CODE_IDEMPOTENCY_REQUIRED
+        )
 
 
 def assert_booking_id(booking_id: str) -> None:
@@ -1311,7 +1425,22 @@ def assert_booking_id(booking_id: str) -> None:
     if not (
         _BOOKING_DB_ID_RE.fullmatch(booking_id) or _BOOKING_DISPLAY_ID_RE.fullmatch(booking_id)
     ):
-        raise ValueError(ERROR_INVALID_BOOKING_ID)
+        raise InvalidInputError(
+            ERROR_INVALID_BOOKING_ID, field="bookingId", code=CODE_INVALID_BOOKING_ID
+        )
+
+
+def _assert_search_by(search_by: BookingSearchBy | None) -> BookingSearchBy:
+    """Normalizes/validates the optional ``search_by``. Returns the resolved value
+    (defaulting to purchase date); raises :class:`InvalidInputError` for an unknown
+    value."""
+    if search_by is None:
+        return SEARCH_BY_PURCHASE_DATE
+    if search_by not in (SEARCH_BY_PURCHASE_DATE, SEARCH_BY_ACTIVITY_DATE):
+        raise InvalidInputError(
+            ERROR_SEARCH_BY_INVALID, field="searchBy", code=CODE_INVALID_SEARCH_BY
+        )
+    return search_by
 
 
 def assert_custom_status(custom_status: str) -> None:
@@ -1329,26 +1458,64 @@ def assert_non_empty_string(value: Any, field: str) -> None:
 def assert_order_id(order_id: str) -> None:
     """Raises unless ``order_id`` is a valid order db id (``o_…``) or display id (``O-…``)."""
     if not (_ORDER_DB_ID_RE.fullmatch(order_id) or _ORDER_DISPLAY_ID_RE.fullmatch(order_id)):
-        raise ValueError(ERROR_INVALID_ORDER_ID)
+        raise InvalidInputError(ERROR_INVALID_ORDER_ID, field="orderId", code=CODE_INVALID_ORDER_ID)
+
+
+def _missing_required(message: str, field: str) -> InvalidInputError:
+    """Builds an :class:`InvalidInputError` ``MISSING_REQUIRED_FIELD`` naming ``field``."""
+    return InvalidInputError(message, field=field, code=CODE_MISSING_REQUIRED)
+
+
+def _assert_valid_guest(guest: CreateBookingGuest) -> None:
+    """Validates a new booking's guest contact fields. ``name`` is required;
+    ``email``, ``phone``, and ``country``, when present and non-empty, must match
+    their formats."""
+    if not guest or not guest.name:
+        raise _missing_required(ERROR_GUEST_NAME_REQUIRED, "guest.name")
+    if guest.email and not _GUEST_EMAIL_RE.match(guest.email):
+        raise InvalidInputError(
+            ERROR_GUEST_EMAIL_INVALID, field="guest.email", code=CODE_INVALID_EMAIL
+        )
+    if guest.phone and not _GUEST_PHONE_RE.match(guest.phone):
+        raise InvalidInputError(
+            ERROR_GUEST_PHONE_INVALID, field="guest.phone", code=CODE_INVALID_PHONE
+        )
+    if guest.country and not _GUEST_COUNTRY_RE.match(guest.country):
+        raise InvalidInputError(
+            ERROR_GUEST_COUNTRY_INVALID, field="guest.country", code=CODE_INVALID_COUNTRY
+        )
 
 
 def _validate_create_input(booking: CreateBookingInput) -> None:
     if not booking.activity_id:
-        raise ValueError(ERROR_ACTIVITY_ID_REQUIRED)
+        raise _missing_required(ERROR_ACTIVITY_ID_REQUIRED, "activityId")
     if not booking.availability_time_id:
-        raise ValueError(ERROR_AVAILABILITY_TIME_ID_REQUIRED)
+        raise _missing_required(ERROR_AVAILABILITY_TIME_ID_REQUIRED, "availabilityTimeId")
     if not booking.tickets:
-        raise ValueError(ERROR_TICKETS_REQUIRED)
+        raise _missing_required(ERROR_TICKETS_REQUIRED, "tickets")
     if any(not t.resource_option_id or not t.quantity > 0 for t in booking.tickets):
-        raise ValueError(ERROR_TICKET_INVALID)
-    if not booking.guest or not booking.guest.name:
-        raise ValueError(ERROR_GUEST_NAME_REQUIRED)
+        raise InvalidInputError(ERROR_TICKET_INVALID, field="tickets", code=CODE_MISSING_REQUIRED)
+    _assert_valid_guest(booking.guest)
     if booking.mark_as_paid and not booking.idempotency_key:
-        raise ValueError(ERROR_IDEMPOTENCY_KEY_REQUIRED_FOR_PAID)
+        raise InvalidInputError(
+            ERROR_IDEMPOTENCY_KEY_REQUIRED_FOR_PAID,
+            field="idempotencyKey",
+            code=CODE_IDEMPOTENCY_REQUIRED,
+        )
     if booking.parent_order_id:
         assert_order_id(booking.parent_order_id)
         if _resolve_promo_code(booking):
-            raise ValueError(ERROR_PROMO_CODE_WITH_PARENT_ORDER)
+            raise InvalidInputError(
+                ERROR_PROMO_CODE_WITH_PARENT_ORDER,
+                field="promoCode",
+                code=CODE_PROMO_WITH_PARENT_ORDER,
+            )
+        if booking.reseller_id:
+            raise InvalidInputError(
+                ERROR_RESELLER_WITH_PARENT_ORDER,
+                field="resellerId",
+                code=CODE_RESELLER_WITH_PARENT_ORDER,
+            )
 
 
 def _resolve_promo_code(booking: CreateBookingInput) -> str:

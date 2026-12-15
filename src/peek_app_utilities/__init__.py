@@ -23,6 +23,7 @@ from peek_app_utilities.errors import (
     CngPermissionError,
     InstallWebhookError,
     InstallWebhookErrorReason,
+    InvalidInputError,
     PeekGraphQLError,
     PeekHttpError,
     PiiAccessDisabledError,
@@ -69,6 +70,10 @@ from peek_app_utilities.internal.peek.resource_pools.resource_pool_service impor
 )
 from peek_app_utilities.internal.peek.reviews.review_service import ReviewService
 from peek_app_utilities.internal.peek.seatmaps.seatmap_service import SeatmapService
+from peek_app_utilities.internal.peek.standalone_addon_sales.standalone_addon_sales_service import (
+    StandaloneAddOnSalesService,
+    StandaloneAddOnTimeRangeSearch,
+)
 from peek_app_utilities.internal.peek.timeslots.timeslot_service import TimeslotService
 from peek_app_utilities.internal.peek.waivers.waiver_webhook import parse_waiver_webhook
 from peek_app_utilities.logger import Logger, logging_adapter, noop_logger
@@ -249,6 +254,16 @@ from peek_app_utilities.models.peek.seatmap import (
     SeatmapZone,
     SuccessfulAssignment,
 )
+from peek_app_utilities.models.peek.standalone_addon_sale import (
+    SoldItemChannelSnapshot,
+    SoldItemOptionQuantity,
+    SoldItemOptionSnapshot,
+    SoldItemOrder,
+    SoldItemOrderAgent,
+    SoldItemSnapshot,
+    SoldItemValue,
+    StandaloneAddOnSale,
+)
 from peek_app_utilities.models.peek.timeslot import (
     GUIDE_ASSIGNMENT_ACTIONS,
     AssignedResource,
@@ -362,6 +377,7 @@ __all__ = [
     "InstallWebhook",
     "InstallWebhookError",
     "InstallWebhookErrorReason",
+    "InvalidInputError",
     "InvoiceLinkResult",
     "Logger",
     "MakePaymentInput",
@@ -471,8 +487,18 @@ __all__ = [
     "SetMetaDataAttachmentInput",
     "SetMetaDataGuestInput",
     "SetMetaDataResult",
+    "SoldItemChannelSnapshot",
+    "SoldItemOptionQuantity",
+    "SoldItemOptionSnapshot",
+    "SoldItemOrder",
+    "SoldItemOrderAgent",
+    "SoldItemSnapshot",
+    "SoldItemValue",
     "SpotsTakenBounds",
     "SpotsTakenFilter",
+    "StandaloneAddOnSale",
+    "StandaloneAddOnSalesService",
+    "StandaloneAddOnTimeRangeSearch",
     "StartTimeRangeFilter",
     "SuccessfulAssignment",
     "Ticket",

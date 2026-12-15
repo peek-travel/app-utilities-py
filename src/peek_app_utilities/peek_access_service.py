@@ -61,6 +61,9 @@ from peek_app_utilities.internal.peek.resource_pools.resource_pool_service impor
 )
 from peek_app_utilities.internal.peek.reviews.review_service import ReviewService
 from peek_app_utilities.internal.peek.seatmaps.seatmap_service import SeatmapService
+from peek_app_utilities.internal.peek.standalone_addon_sales.standalone_addon_sales_service import (
+    StandaloneAddOnSalesService,
+)
 from peek_app_utilities.internal.peek.timeslots.timeslot_service import TimeslotService
 from peek_app_utilities.internal.rest_access import OwnedHttpClient
 from peek_app_utilities.logger import noop_logger
@@ -217,6 +220,7 @@ class PeekAccessService:
         self._review_service: ReviewService | None = None
         self._custom_question_service: CustomQuestionService | None = None
         self._seatmap_service: SeatmapService | None = None
+        self._standalone_addon_sales_service: StandaloneAddOnSalesService | None = None
 
     # ─── Access-level concerns ─────────────────────────────────────────────
 
@@ -344,6 +348,7 @@ class PeekAccessService:
             service = BookingService(
                 self._client,
                 product_service=self.get_product_service(),
+                reseller_service=self.get_reseller_service(),
                 options=BookingServiceOptions(
                     access_options=self._access_options, integrator=resolved
                 ),
@@ -368,3 +373,15 @@ class PeekAccessService:
         if self._seatmap_service is None:
             self._seatmap_service = SeatmapService(self._client, self._access_options)
         return self._seatmap_service
+
+    def get_standalone_addon_sales_service(self) -> StandaloneAddOnSalesService:
+        """The :class:`StandaloneAddOnSalesService` for this install. Created lazily
+        and reused. It reads ``SoldItem`` sales (standalone retail/POS, booking
+        add-ons, and charges — ``SI-…``), which ``BookingService`` never returns;
+        primary-guest PII is gated by the install's ``full_customer_access``."""
+        if self._standalone_addon_sales_service is None:
+            self._standalone_addon_sales_service = StandaloneAddOnSalesService(
+                self._client,
+                full_customer_access=self._access_options.full_customer_access,
+            )
+        return self._standalone_addon_sales_service

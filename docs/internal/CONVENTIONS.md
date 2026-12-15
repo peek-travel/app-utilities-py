@@ -78,8 +78,15 @@ sequential. Never `time.sleep`.
 
 ## Validation and errors
 
-- Input validation stays in the service layer, before any network call, and
-  raises `ValueError` where TS throws a plain `Error` (keep the message text).
+- Input validation stays in the service layer, before any network call. Where TS
+  throws the typed `InvalidInputError`, raise the Python `InvalidInputError`
+  (`errors.py`) with the same stable `code` and (snake/dotted) `field`. It
+  multiply-inherits **`AppUtilitiesError` and `ValueError`** — the `ValueError`
+  base keeps every input check that this port historically raised as a plain
+  `ValueError` backward-compatible with an existing `except ValueError` handler,
+  which is the Python analogue of TS's `InvalidInputError extends Error`. Checks
+  that TS still throws as a plain `Error` (and that have no typed code upstream)
+  stay plain `ValueError`.
 - Typed package errors are the classes in `errors.py`; PII gating raises
   `PiiAccessDisabledError(operation)` with the **snake_case** method name.
 - JWT verification failures are PyJWT's `jwt.InvalidTokenError` subclasses

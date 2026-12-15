@@ -22,7 +22,11 @@ from peek_app_utilities.internal.http_transport import (
     parse_body,
     request_with_retry,
 )
-from peek_app_utilities.internal.sdk_headers import SDK_HEADER_NAME, SDK_HEADER_VALUE
+from peek_app_utilities.internal.sdk_headers import (
+    SDK_HEADER_NAME,
+    SDK_HEADER_VALUE,
+    SDK_QUERY_STRING,
+)
 from peek_app_utilities.logger import Logger
 
 _WHITESPACE_RE: Final = re.compile(r"\s+")
@@ -125,7 +129,12 @@ class GraphQLClient:
 
     def _endpoint(self, endpoint_name: str) -> str:
         opts = self._options
-        return join_url(opts.base_api_url, opts.endpoints.path_for(endpoint_name))
+        url = join_url(opts.base_api_url, opts.endpoints.path_for(endpoint_name))
+        # Tag every GraphQL request with the SDK platform + version so the
+        # gateway can attribute traffic from the URL (defensively honour an
+        # existing query).
+        separator = "&" if "?" in url else "?"
+        return f"{url}{separator}{SDK_QUERY_STRING}"
 
     def _build_headers(self) -> dict[str, str]:
         headers = {

@@ -17,6 +17,139 @@ see the TypeScript package's `changelog.md`.
 
 ---
 
+## 1.4.0
+
+### `BookingService.create` accepts a `reseller_id` `[additive]`
+
+- **What:** `CreateBookingInput` gains an optional `reseller_id: str | None`. It
+  attaches the booking to a reseller channel (`chn_…`) or agent (`chnag_…`).
+  Resolve the id with `get_reseller_service().get_all_channels()`. The id is
+  validated against those channels/agents first — an unknown id raises before any
+  quote is created. The created booking reads back with a matching
+  `Booking.reseller_id`. Omit the field for a direct booking.
+- **Why:** callers must attribute a booking to a reseller channel or agent at
+  creation time.
+- **Caller action:** none to keep the current behavior. To attach a reseller,
+  pass `reseller_id`. You **cannot** combine it with `parent_order_id` — that
+  combination raises.
+
+### `Agent` now carries an `id` `[additive]`
+
+- **What:** the `Agent` model gains an `id: str` field, the `chnag_…`
+  identifier. `ResellerService.get_all_channels()` returns these agents.
+- **Why:** callers need the agent id to pass an agent-level `reseller_id` to
+  `BookingService.create`.
+- **Caller action:** none.
+
+### `ResourcePool` gains a `legacy_id` `[additive]`
+
+- **What:** the `ResourcePool` model gains `legacy_id: str | None`, an
+  alternative identifier for the pool, or `None`. `ResourcePoolService.get_all()`
+  returns it.
+- **Why:** a caller can reference a pool by its alternative id, for example when
+  assigning a guide.
+- **Caller action:** none.
+
+### Guide assignment resolves guides by legacy id and matches names loosely `[fix]`
+
+- **What:** `TimeslotService.assign_guide` now resolves a guide by four
+  identifiers: the pool id, the pool's alternative `legacy_id`, the backing
+  account-user id, or the name. Name matching ignores case and surrounding
+  whitespace. Before, only the pool id and the account-user id matched, and the
+  name had to match exactly — a guide referenced by `legacy_id` or by a
+  different-case name raised `"Guide not found"`.
+- **Why:** callers reference a guide pool by either id, and pool names are
+  inconsistent (for example `"Guide 1"` and `"guide 1"`). Both cases failed.
+- **Caller action:** none. More identifiers now resolve.
+
+### New `StandaloneAddOnSalesService` for standalone and add-on (`SI-…`) sales `[additive]`
+
+- **What:** a new resource service, reached with
+  `PeekAccessService.get_standalone_addon_sales_service()`. It has one read:
+  `search_by_time_range(StandaloneAddOnTimeRangeSearch(start=…, end=…))` returns
+  `list[StandaloneAddOnSale]`. It returns standalone retail/POS sales, booking
+  add-on item sales, and charges (display id `SI-…`). These sales are not
+  `Booking`s, so `BookingService` never returns them. It matches by **purchase
+  date** and returns every page. The model mirrors `Booking` where the concepts
+  align (`item_snapshot`/`option_quantities` in place of
+  `activity_snapshot`/`ticket_quantities`) and adds `for_booking_id`: `None` for
+  a standalone sale, or the parent `B-…` for an add-on. Primary-guest fields are
+  populated only under `full_customer_access`. New exported types:
+  `StandaloneAddOnSalesService`, `StandaloneAddOnTimeRangeSearch`,
+  `StandaloneAddOnSale`, `SoldItemSnapshot`, `SoldItemOptionSnapshot`,
+  `SoldItemOptionQuantity`, `SoldItemValue`, `SoldItemOrder`,
+  `SoldItemOrderAgent`, and `SoldItemChannelSnapshot`.
+- **Why:** revenue reconciliation against the full Peek sales export missed every
+  `SI-…` sale, because those sales are not `Booking`s.
+- **Caller action:** none. This change is additive. Use the new service to read
+  standalone and add-on sales. Partition on `for_booking_id` to split them.
+
+### Booking reads accept `include_addons` to embed add-ons `[additive]`
+
+- **What:** `BookingReadOptions` gains `include_addons: bool | None` (default
+  `None`/`False`). `get_by_id`, `search_by_time_range`, and `search_by_timeslot`
+  honor it. When `True`, each returned `Booking` carries its purchased add-ons
+  and additional charges in a new `Booking.addons: list[BookingAddon] | None` —
+  the same grouped shape `list_addons` returns. When `False`/omitted, the result
+  is unchanged (`addons` is `None`).
+- **Why:** a caller that reconciles revenue or shows a booking needs its add-ons
+  inline, without a second `list_addons` call per booking.
+- **Caller action:** none to keep the current behavior. Pass
+  `include_addons=True` to get `Booking.addons`. The booking total already
+  includes the add-ons; `addons` is a breakdown only — **do not** add
+  `addons` amounts on top of `value_amount`/`value_display`.
+
+### New `InvalidInputError` for client-input violations `[additive]`
+
+- **What:** a new exported error class, `InvalidInputError`. It carries a stable
+  machine-readable `.code` (for example `"DATE_RANGE_TOO_LARGE"` or
+  `"INVALID_CURRENCY"`) and an optional `.field`. The SDK input-convention checks
+  now raise it instead of a plain `ValueError`, and they raise it **before any
+  network call**, so a consumer can branch on `.code` and map to HTTP **400**.
+  It **subclasses `ValueError`** (as well as `AppUtilitiesError`), so an existing
+  `except ValueError` handler keeps catching these. `BookingService` also exposes
+  pure pre-flight validators: `validate_create_input`, `validate_make_payment_input`,
+  and `validate_refund_input`; the mutating methods call them internally.
+- **Why:** a plain `ValueError` carried no machine-readable code, so consumers
+  could not cleanly map input errors to a 400.
+- **Caller action:** none to keep working (it is a `ValueError`). To map to a
+  400, catch `InvalidInputError` and read `.code`/`.field`.
+
+### Stricter, typed time-range and input validation `[breaking]`
+
+- **What:** `BookingService.search_by_time_range` and
+  `StandaloneAddOnSalesService.search_by_time_range` now reject bad input before
+  any request, raising `InvalidInputError`: an impossible/unparseable date
+  (`INVALID_DATE`), a range whose **start day is not before the end day**
+  (`INVALID_DATE_RANGE`), or a span over **28 days** (`DATE_RANGE_TOO_LARGE`).
+  `search_by_time_range` also rejects an unknown `search_by` (`INVALID_SEARCH_BY`).
+  `TimeslotService.get_for_day` rejects a non-`YYYY-MM-DD` `date` (`INVALID_DATE`)
+  and an unknown `filter` (`INVALID_FILTER`). `BookingService.create` now
+  validates the primary guest's `email`/`phone`/`country` when supplied
+  (`INVALID_EMAIL`/`INVALID_PHONE`/`INVALID_COUNTRY`), and `MembershipService.purchase`
+  raises one `InvalidInputError` per field instead of one combined message. The
+  range bounds are also **normalized to canonical UTC** before the request (a
+  `Z`/offset is resolved and dropped).
+- **Why:** an unbounded or malformed range returns slow or incorrect results, and
+  these violations now fail fast with a 400-mappable error.
+- **Caller action:** keep each range to 28 days or fewer, with `start` before
+  `end` (a same-day range no longer works — use the next day as `end`), and pass
+  valid dates and a valid `filter`. If you parsed `MembershipService.purchase`'s
+  combined error message, catch `InvalidInputError` and read `.field`/`.code`
+  instead — it now raises one error at a time. These errors are all `ValueError`
+  subclasses, so an existing `except ValueError` still catches them.
+
+### Peek GraphQL requests now carry an `sdk=py-<version>` query param `[additive]`
+
+- **What:** every Peek GraphQL request URL now carries an `sdk=py-<version>`
+  query param (e.g. `?sdk=py-1.4.0`), alongside the existing `x-peek-sdk` header,
+  so the gateway can attribute traffic from the URL as well. CNG/ACME REST
+  requests are unaffected.
+- **Why:** parity with the TypeScript package and URL-level traffic attribution.
+- **Caller action:** none.
+
+---
+
 ## 1.3.0
 
 ### `BookingService.create` accepts a `promo_code` `[additive]`

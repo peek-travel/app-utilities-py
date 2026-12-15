@@ -18,6 +18,7 @@ class User:
 def pool(**overrides: Any) -> ResourcePool:
     fields: dict[str, Any] = {
         "id": "pool-x",
+        "legacy_id": None,
         "name": "Pool X",
         "image_url": None,
         "mode": "ALL",
@@ -49,6 +50,21 @@ def test_matches_by_backing_account_user_id():
 
 def test_matches_by_pool_name():
     assert match_guide_to_resource_pool("Grace", POOLS, ACCOUNT_USERS) == "pool-2"
+
+
+def test_matches_by_legacy_id_returning_the_pool_id():
+    pools = [pool(id="pool-9", legacy_id="legacy-9", name="Nine")]
+    assert match_guide_to_resource_pool("legacy-9", pools, []) == "pool-9"
+
+
+def test_matches_pool_name_case_insensitively_and_trimmed():
+    pools = [pool(id="pool-1", name="Guide 1")]
+    assert match_guide_to_resource_pool("  guide 1 ", pools, []) == "pool-1"
+
+
+def test_matches_account_user_name_case_insensitively():
+    named_pool = [pool(id="pool-4", name="eve", account_user=None)]
+    assert match_guide_to_resource_pool("u7", named_pool, [User("u7", "EVE")]) == "pool-4"
 
 
 def test_resolves_via_account_user_then_matches_pool_by_account_user_id():

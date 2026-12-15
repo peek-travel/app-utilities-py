@@ -7,7 +7,7 @@ from typing import Any, cast
 import pytest
 
 from peek_app_utilities.access_options import ResolvedAccessOptions
-from peek_app_utilities.errors import PiiAccessDisabledError
+from peek_app_utilities.errors import InvalidInputError, PiiAccessDisabledError
 from peek_app_utilities.internal.peek.bookings.booking_service import (
     AddAddonInput,
     BookingService,
@@ -17,6 +17,7 @@ from peek_app_utilities.internal.peek.bookings.booking_service import (
 )
 from peek_app_utilities.internal.peek.graphql_client import GraphQLClient
 from peek_app_utilities.internal.peek.products.product_service import ProductService
+from peek_app_utilities.internal.peek.resellers.reseller_service import ResellerService
 from peek_app_utilities.models.peek.booking import (
     BookingReadOptions,
     BookingTimeRangeSearch,
@@ -45,6 +46,7 @@ from peek_app_utilities.models.peek.booking_payment import (
     PaymentSource,
     RefundInput,
 )
+from peek_app_utilities.models.peek.channel import Agent, Channel
 from peek_app_utilities.models.peek.custom_question import CustomQuestion, CustomQuestionOption
 from peek_app_utilities.models.peek.money import Money
 from peek_app_utilities.models.peek.product import Product, ProductTicket
@@ -71,6 +73,16 @@ class FakeProductService:
         return list(self._questions)
 
 
+class FakeResellerService:
+    """Stands in for ``ResellerService``: canned channels (with agents)."""
+
+    def __init__(self, channels: Sequence[Channel] = ()):
+        self._channels = list(channels)
+
+    async def get_all_channels(self, agents_per_channel: int | None = None) -> list[Channel]:
+        return list(self._channels)
+
+
 def make_service(
     gql: FakeGraphQLClient,
     *,
@@ -78,11 +90,14 @@ def make_service(
     full_customer_access: bool = True,
     questions: Sequence[CustomQuestion] = (),
     integrator: str = "",
+    channels: Sequence[Channel] = (),
 ) -> tuple[BookingService, FakeProductService]:
     product_service = FakeProductService(products, questions)
+    reseller_service = FakeResellerService(channels)
     service = BookingService(
         cast("GraphQLClient", gql),
         product_service=cast("ProductService", product_service),
+        reseller_service=cast("ResellerService", reseller_service),
         options=BookingServiceOptions(
             access_options=ResolvedAccessOptions(full_customer_access=full_customer_access),
             integrator=integrator,
@@ -147,6 +162,7 @@ class TestGetById:
         service = BookingService(
             cast("GraphQLClient", gql.queue(listing([]))),
             product_service=cast("ProductService", FakeProductService()),
+            reseller_service=cast("ResellerService", FakeResellerService()),
             options=BookingServiceOptions(
                 access_options=ResolvedAccessOptions(full_customer_access=False),
                 integrator="",
@@ -184,7 +200,7 @@ class TestSearch:
         bookings = await service.search_by_time_range(
             BookingTimeRangeSearch(
                 start="2026-01-01T00:00:00Z",
-                end="2026-01-31T00:00:00Z",
+                end="2026-01-29T00:00:00Z",
                 product_id="act-1",
                 email="a@x.com",
             )
@@ -192,8 +208,10 @@ class TestSearch:
 
         assert [b.booking_id for b in bookings] == ["b_1", "b_2"]
         variables_filter = gql.calls[0].variables["filter"]
+        # The range bounds are normalized to canonical UTC (the `Z` offset is
+        # resolved and dropped) before the request.
         assert (
-            variables_filter["purchasedAtRangeUtc"] == "[2026-01-01T00:00:00Z,2026-01-31T00:00:00Z]"
+            variables_filter["purchasedAtRangeUtc"] == "[2026-01-01T00:00:00,2026-01-29T00:00:00]"
         )
         assert variables_filter["primaryGuestEmail"] == "a@x.com"
         assert variables_filter["bookingFilter"]["activityIds"] == ["act-1"]
@@ -206,7 +224,7 @@ class TestSearch:
         )
         assert (
             gql.calls[0].variables["filter"]["bookingFilter"]["overlapsRange"]
-            == "[2026-01-01,2026-01-02]"
+            == "[2026-01-01T00:00:00,2026-01-02T00:00:00]"
         )
 
     async def test_supports_a_search_string_only_filter_with_no_booking_filter(
@@ -219,6 +237,28 @@ class TestSearch:
         variables_filter = gql.calls[0].variables["filter"]
         assert variables_filter["searchString"] == "ada"
         assert "bookingFilter" not in variables_filter
+
+    async def test_rejects_an_oversized_range_before_any_request(self, gql: FakeGraphQLClient):
+        service, _ = make_service(gql)
+        with pytest.raises(InvalidInputError) as exc:
+            await service.search_by_time_range(
+                BookingTimeRangeSearch(start="2026-01-01", end="2026-03-01")
+            )
+        assert exc.value.code == "DATE_RANGE_TOO_LARGE"
+        assert gql.calls == []
+
+    async def test_rejects_an_unknown_search_by_before_any_request(self, gql: FakeGraphQLClient):
+        service, _ = make_service(gql)
+        with pytest.raises(InvalidInputError) as exc:
+            await service.search_by_time_range(
+                BookingTimeRangeSearch(
+                    start="2026-01-01",
+                    end="2026-01-02",
+                    search_by=cast("Any", "bogus"),
+                )
+            )
+        assert exc.value.code == "INVALID_SEARCH_BY"
+        assert gql.calls == []
 
     async def test_filters_by_timeslot(self, gql: FakeGraphQLClient):
         service, _ = make_service(gql.queue(listing([NODE])))
@@ -1238,6 +1278,53 @@ class TestListAddons:
             await service.list_addons("  ")
 
 
+class TestIncludeAddons:
+    def _booking_with_items(self) -> dict[str, Any]:
+        return {
+            **NODE,
+            "items": [item_node([option_node(refid="or-1"), option_node(refid="or-2")])],
+        }
+
+    async def test_get_by_id_embeds_addons_when_requested(self, gql: FakeGraphQLClient):
+        service, _ = make_service(gql.queue(listing([self._booking_with_items()])))
+
+        booking = await service.get_by_id("b_1", BookingReadOptions(include_addons=True))
+
+        assert booking is not None
+        assert "itemOptionSnapshot" in gql.calls[0].query
+        assert booking.addons == [
+            BookingAddon(
+                addon_id="item-1",
+                addon_name="Safety Gear",
+                total=ADDON_MONEY_MODEL,
+                addon_options=[
+                    BookingAddonOption(
+                        addon_option_id="opt-1", addon_option_name="Helmet", quantity=2
+                    )
+                ],
+            )
+        ]
+
+    async def test_addons_omitted_by_default(self, gql: FakeGraphQLClient):
+        service, _ = make_service(gql.queue(listing([NODE])))
+
+        booking = await service.get_by_id("b_1")
+
+        assert booking is not None
+        assert booking.addons is None
+        assert "itemOptionSnapshot" not in gql.calls[0].query
+
+    async def test_time_range_search_embeds_addons(self, gql: FakeGraphQLClient):
+        service, _ = make_service(gql.queue(listing([self._booking_with_items()])))
+
+        bookings = await service.search_by_time_range(
+            BookingTimeRangeSearch(start="2026-01-01", end="2026-01-10", include_addons=True)
+        )
+
+        assert bookings[0].addons is not None
+        assert "itemOptionSnapshot" in gql.calls[0].query
+
+
 REMOVE_CREATE_QUOTE = {
     "createQuoteFromOrder": {"errors": None, "quote": {"id": "q-1", "saleQuotes": []}}
 }
@@ -1384,6 +1471,18 @@ ORDER_SALE = {
 QUOTE_OK = {"createQuoteV2": {"errors": None, "quote": {"id": "q-1"}}}
 ORDER_OK = {"createOrderFromQuote": {"errors": None, "order": {"id": "o_1", "sales": [ORDER_SALE]}}}
 PAYMENT_OK = {"applyPaymentToOrder": {"transactionId": "tx-1", "errors": None}}
+
+RESELLER_CHANNELS = [
+    Channel(
+        id="chn_1",
+        name="Acme",
+        notes=None,
+        pricing_model="NET",
+        state="ACTIVE",
+        type="RESELLER",
+        agents=[Agent(id="chnag_1", email=None, name="Agent A", internal_notes=None, phone=None)],
+    )
+]
 
 
 def queue_create(
@@ -1707,6 +1806,67 @@ class TestCreate:
             )
             is not None
         )
+
+    async def test_attaches_a_reseller_channel_id_to_the_quote(self, gql: FakeGraphQLClient):
+        service, _ = make_service(queue_create(gql), channels=RESELLER_CHANNELS)
+
+        await service.create(replace(VALID_CREATE, reseller_id="chn_1"))
+
+        assert quote_input_of(gql)["channelId"] == "chn_1"
+
+    async def test_accepts_an_agent_id_as_the_reseller(self, gql: FakeGraphQLClient):
+        service, _ = make_service(queue_create(gql), channels=RESELLER_CHANNELS)
+
+        await service.create(replace(VALID_CREATE, reseller_id="chnag_1"))
+
+        assert quote_input_of(gql)["channelId"] == "chnag_1"
+
+    async def test_omits_channel_id_for_a_direct_booking(self, gql: FakeGraphQLClient):
+        service, _ = make_service(queue_create(gql))
+
+        await service.create(VALID_CREATE)
+
+        assert "channelId" not in quote_input_of(gql)
+
+    async def test_rejects_an_unknown_reseller_id_before_any_network_call(
+        self, gql: FakeGraphQLClient
+    ):
+        service, _ = make_service(gql, channels=RESELLER_CHANNELS)
+
+        with pytest.raises(InvalidInputError) as exc:
+            await service.create(replace(VALID_CREATE, reseller_id="chn_unknown"))
+        assert exc.value.code == "UNKNOWN_RESELLER"
+        assert exc.value.field == "resellerId"
+        assert gql.calls == []
+
+    async def test_rejects_a_reseller_id_combined_with_parent_order_id(
+        self, gql: FakeGraphQLClient
+    ):
+        service, _ = make_service(gql, channels=RESELLER_CHANNELS)
+
+        with pytest.raises(InvalidInputError) as exc:
+            await service.create(replace(VALID_CREATE, reseller_id="chn_1", parent_order_id="o_p"))
+        assert exc.value.code == "RESELLER_WITH_PARENT_ORDER"
+        assert gql.calls == []
+
+    @pytest.mark.parametrize(
+        ("guest", "code", "field"),
+        [
+            (CreateBookingGuest(name="Ada", email="bad"), "INVALID_EMAIL", "guest.email"),
+            (CreateBookingGuest(name="Ada", phone="abc!"), "INVALID_PHONE", "guest.phone"),
+            (CreateBookingGuest(name="Ada", country="USA"), "INVALID_COUNTRY", "guest.country"),
+        ],
+    )
+    async def test_rejects_a_malformed_guest_contact_field(
+        self, gql: FakeGraphQLClient, guest: CreateBookingGuest, code: str, field: str
+    ):
+        service, _ = make_service(gql)
+
+        with pytest.raises(InvalidInputError) as exc:
+            await service.create(replace(VALID_CREATE, guest=guest))
+        assert exc.value.code == code
+        assert exc.value.field == field
+        assert gql.calls == []
 
     async def test_attaches_to_an_existing_order_via_the_amend_path_selecting_by_refid(self):
         gql = queue_amend_create()
@@ -2177,3 +2337,61 @@ class TestAccessOptions:
             )
         )
         assert result.transaction_id == "tx-1"
+
+
+class TestPreflightValidators:
+    def test_validate_create_input_passes_and_raises_without_network(self, gql):
+        service, _ = make_service(gql)
+        service.validate_create_input(VALID_CREATE)  # no raise
+        with pytest.raises(InvalidInputError) as exc:
+            service.validate_create_input(replace(VALID_CREATE, activity_id=""))
+        assert exc.value.code == "MISSING_REQUIRED_FIELD"
+        assert gql.calls == []
+
+    def test_validate_make_payment_input_passes_and_raises(self, gql):
+        service, _ = make_service(gql)
+        service.validate_make_payment_input(
+            MakePaymentInput(
+                booking_id="b_1",
+                payment_source_id="ps_1",
+                amount="10",
+                currency="USD",
+                idempotency_key="key-1",
+            )
+        )
+        with pytest.raises(InvalidInputError) as exc:
+            service.validate_make_payment_input(
+                MakePaymentInput(
+                    booking_id="b_1",
+                    payment_source_id="nope",
+                    amount="10",
+                    currency="USD",
+                    idempotency_key="key-1",
+                )
+            )
+        assert exc.value.code == "INVALID_PAYMENT_SOURCE"
+        assert gql.calls == []
+
+    def test_validate_refund_input_passes_and_raises(self, gql):
+        service, _ = make_service(gql)
+        service.validate_refund_input(
+            RefundInput(
+                booking_id="b_1",
+                payment_id="pmt_1",
+                amount="10",
+                currency="USD",
+                idempotency_key="key-1",
+            )
+        )
+        with pytest.raises(InvalidInputError) as exc:
+            service.validate_refund_input(
+                RefundInput(
+                    booking_id="b_1",
+                    payment_id="bad",
+                    amount="10",
+                    currency="USD",
+                    idempotency_key="key-1",
+                )
+            )
+        assert exc.value.code == "INVALID_PAYMENT_ID"
+        assert gql.calls == []
