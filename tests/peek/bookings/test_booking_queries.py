@@ -66,7 +66,9 @@ class TestBuildBookingGuestsQuery:
         query = collapse(build_booking_guests_query(False))
         assert "bookingGuests { id isParticipant optinSms optinMarketing }" in query
         assert "primaryGuest { id isParticipant optinSms optinMarketing }" in query
-        assert "name" not in query
+        # Guard against the guest-identity PII block; match the field selection, not
+        # the bare substring "name" (which now appears inside "__typename").
+        assert "name country dateOfBirth" not in query
         assert "email" not in query
         assert "fieldResponses" not in query
 

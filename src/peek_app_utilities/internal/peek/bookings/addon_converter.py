@@ -1,53 +1,27 @@
 """Pure mappers between the raw ``sales`` add-ons response and the add-on models.
 
-:func:`parse_sale_node` produces the internal, detail-rich :class:`AddonItem`
-model (refids + reservation statuses) that the service uses to build add/cancel
-mutations. :func:`to_booking_addon` collapses one internal item into the clean,
-public :class:`BookingAddon`. The internal model is intentionally not exported
-from the package's public entry point.
+:func:`parse_sale_node` produces the detail-rich :class:`AddonItem` model
+(refids + reservation statuses) that the service uses to build add/cancel
+mutations and exposes through ``BookingService.get_addon_items``.
+:func:`to_booking_addon` collapses one item into the clean, grouped
+:class:`BookingAddon`.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
 from typing import Any, Final
 
 from peek_app_utilities.internal.peek.bookings.addon_queries import ADDON_OPTION_STATUS_CANCELED
 from peek_app_utilities.models.peek.booking_addon import (
+    AddonItem,
+    AddonItemOption,
     BookingAddon,
     BookingAddonOption,
 )
 from peek_app_utilities.models.peek.money import Money
 
 ERROR_INCONSISTENT_ADDON_ITEM_ID: Final = "Add-on group contains options with mismatched item IDs"
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class AddonItemOption:
-    """One add-on option on a booking, with the refids/statuses needed to mutate it."""
-
-    item_id: str
-    option_id: str
-    item_name: str
-    option_name: str
-    option_refid: str
-    option_reservation_status: str
-    item_reservation_status: str
-    item_refid: str
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class AddonItem:
-    """One add-on item on a booking (internal; grouped by add-on item)."""
-
-    booking_id: str
-    display_id: str
-    order_id: str
-    total: Money | None
-    booking_quote_refid: str
-    booking_quote_reservation_status: str
-    addon_item_options: list[AddonItemOption]
 
 
 def _to_addon_money(raw: Any) -> Money | None:

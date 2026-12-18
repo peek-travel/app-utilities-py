@@ -17,7 +17,6 @@ from uuid import uuid4
 from peek_app_utilities.access_options import ResolvedAccessOptions
 from peek_app_utilities.errors import InvalidInputError, PiiAccessDisabledError
 from peek_app_utilities.internal.peek.bookings.addon_converter import (
-    AddonItem,
     parse_sale_node,
     to_booking_addon,
 )
@@ -87,6 +86,7 @@ from peek_app_utilities.models.peek.booking import (
     NoteMode,
 )
 from peek_app_utilities.models.peek.booking_addon import (
+    AddonItem,
     BookingAddons,
     BookingAddonsMutationResult,
 )
@@ -172,6 +172,26 @@ ERROR_UPDATE_QUOTE_FAILED: Final = "Failed to update quote with add-on"
 ERROR_AMEND_ORDER_FAILED: Final = "Failed to amend order with add-on"
 # `__typename` of the order's booking sales (vs. other sale-interface members).
 BOOKING_TYPENAME: Final = "Booking"
+
+
+def _is_booking_sale_node(node: Any) -> bool:
+    """True when a ``sales`` edge node is a real booking. A purchase-date search
+    sets no booking-type filter, so the ``sales`` connection also returns
+    ``SoldItem`` (``SI-…``) nodes; those do not match the ``... on Booking``
+    fragment and arrive as ``{"__typename": "SoldItem"}`` (or ``{}``). Pass each
+    node through this before ``from_booking_node``, which would otherwise turn a
+    non-booking node into an empty booking. Guards on both the typename and a
+    present id."""
+    sale: Mapping[str, Any] = node or {}
+    typename = sale.get("__typename")
+    node_id = sale.get("id")
+    return (
+        (typename is None or typename == BOOKING_TYPENAME)
+        and isinstance(node_id, str)
+        and len(node_id) > 0
+    )
+
+
 ERROR_AMEND_NO_MATCHING_BOOKING: Final = (
     "Amended order did not contain a booking matching the created refid"
 )
@@ -373,7 +393,7 @@ class BookingService:
             self._single_booking_variables(booking_id),
         )
         edges = _sales_edges(body)
-        if not edges:
+        if not edges or not _is_booking_sale_node(edges[0].get("node")):
             return None
         return from_booking_node(
             edges[0].get("node"), include_guests, include_price_breakdown, include_addons
@@ -781,6 +801,19 @@ class BookingService:
         if not url:
             raise ValueError(ERROR_INVOICE_LINK_FAILED)
         return InvoiceLinkResult(booking_id=normalized, order_id=order_id, invoice_link=url)
+
+    async def get_addon_items(self, booking_id: str) -> list[AddonItem]:
+        """Returns the detailed add-on items on a booking, before grouping — one
+        entry per booking item, with item/option refids and reservation statuses,
+        and every option (including canceled ones). For the clean, grouped view,
+        use :meth:`list_addons`.
+
+        :raises ValueError: when ``booking_id`` is not a valid booking id, no
+            booking matches, or more than one booking matches
+        """
+        assert_booking_id(booking_id)
+        sale = await self._fetch_booking_sale(booking_id)
+        return sale.items
 
     async def list_addons(self, booking_id: str) -> BookingAddons:
         """Returns the add-ons on a booking, grouped by add-on item (clean model)."""
@@ -1330,6 +1363,11 @@ class BookingService:
             )
             sales = _data(body).get("sales") or {}
             for edge in sales.get("edges") or []:
+                # A purchase-date search returns every sale type in the range,
+                # which includes SoldItem (`SI-…`) nodes; skip them so they do not
+                # become empty bookings.
+                if not _is_booking_sale_node(edge.get("node")):
+                    continue
                 bookings.append(
                     from_booking_node(
                         edge.get("node"), include_guests, include_price_breakdown, include_addons

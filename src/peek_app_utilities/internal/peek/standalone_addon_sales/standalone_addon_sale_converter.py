@@ -105,7 +105,6 @@ def from_sold_item_node(node: SoldItemNode) -> StandaloneAddOnSale:
         for_booking_id=node.get("forBookingId"),
         reservation_status=node.get("reservationStatus") or "",
         purchased_at=node.get("purchasedAt") or "",
-        purchased_at_utc=node.get("purchasedAtUtc") or "",
         value=_to_value(node.get("value")),
         balance=_to_value(node.get("balance")),
         order=order,

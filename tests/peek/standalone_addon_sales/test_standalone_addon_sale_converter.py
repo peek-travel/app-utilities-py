@@ -28,7 +28,6 @@ def full_node() -> dict[str, Any]:
         "forBookingId": None,
         "reservationStatus": "CONFIRMED",
         "purchasedAt": "2026-01-02T10:00:00",
-        "purchasedAtUtc": "2026-01-02T18:00:00",
         "itemSnapshot": {"id": "item_1", "legacyId": "l-item", "name": "T-Shirt"},
         "optionQuantities": [
             {"quantity": 2, "itemOptionSnapshot": {"id": "opt_1", "name": "Large"}},
@@ -83,7 +82,6 @@ def test_maps_an_addon_sale_and_tolerates_missing_pii_and_order():
         "forBookingId": "B-99",
         "reservationStatus": "CONFIRMED",
         "purchasedAt": "2026-01-02T10:00:00",
-        "purchasedAtUtc": "2026-01-02T18:00:00",
     }
     sale = from_sold_item_node(node)
 
@@ -107,7 +105,6 @@ def test_tolerates_a_missing_option_snapshot_and_an_empty_total():
         "id": "si_4",
         "reservationStatus": "CONFIRMED",
         "purchasedAt": "2026-01-02T10:00:00",
-        "purchasedAtUtc": "2026-01-02T18:00:00",
         "optionQuantities": [{"quantity": 1, "itemOptionSnapshot": None}],
         "value": {"total": None},
     }

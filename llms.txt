@@ -118,7 +118,7 @@ snake_case) **before any network call**:
 
 Still available without the flag: `create` (**including `mark_as_paid`**),
 `get_by_id`, `get_guests`, `search_by_time_range`, `search_by_timeslot`,
-`list_addons`, `cancel`, `append_note`, `set_checkin_status`,
+`list_addons`, `get_addon_items`, `cancel`, `append_note`, `set_checkin_status`,
 `update_custom_status`, `get_meta_data`, the `set_meta_data_*` setters, and
 every other resource service.
 
@@ -219,7 +219,9 @@ from the package root.
   status; not PII-gated), `cancel(id, notes="Canceled")` → `CancelBookingResult`,
   `make_payment(MakePaymentInput)` → `MakePaymentResult`, `refund(RefundInput)` →
   `RefundResult`, `create_invoice_link(id)` → `InvoiceLinkResult`,
-  `list_addons(id)` → `BookingAddons`, `add_addon(id, AddAddonInput(addon_option_id,
+  `list_addons(id)` → `BookingAddons`, `get_addon_items(id)` → `list[AddonItem]`
+  (detailed, before grouping: item/option refids and reservation statuses, keeps
+  canceled options; not PII-gated), `add_addon(id, AddAddonInput(addon_option_id,
   quantity))` and `remove_addon(id, AddAddonInput(...))` → `BookingAddonsMutationResult`,
   `create(CreateBookingInput)` → `CreatedBooking` (optional `list_price` — total
   booking price string, commas allowed; split evenly across tickets with the
@@ -408,7 +410,8 @@ response shapes stay internal.
 - Every package error derives from `AppUtilitiesError`:
   `AdminAccountRequiredError` (HTTP 418, `.status_code`), `RateLimitError` (HTTP
   429 after retries, `.status_code`), `PeekGraphQLError` (`.graphql_errors` holds
-  the raw list — a resolver-level failure), `PeekHttpError` (a non-2xx status
+  the raw list, and the message adds the first error message — a resolver-level
+  failure), `PeekHttpError` (a non-2xx status
   other than 418/429 with no GraphQL `errors` — e.g. 401/404/5xx; carries
   `.status_code`, `.url`, and raw `.body`; a non-JSON error page keeps its
   status), `PiiAccessDisabledError` (a payment/booking-modification op was

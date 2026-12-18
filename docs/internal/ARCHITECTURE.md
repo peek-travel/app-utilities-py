@@ -217,7 +217,8 @@ success/error parsing. Responsibilities:
   - HTTP 418 → `AdminAccountRequiredError`
   - HTTP 429 (after retries) → `RateLimitError`
   - GraphQL `errors` array present → `PeekGraphQLError` (raw errors preserved on
-    `.graphql_errors`)
+    `.graphql_errors`; the message appends the first error's `message` when
+    present, e.g. `GraphQL request failed: Field "x" is not defined by type "Y"`)
   - other non-2xx → `PeekHttpError` (carries `.status_code`, `.url`, and raw
     `.body`).
 
@@ -547,8 +548,8 @@ A resource may split into more than one triad when it carries a distinct
 sub-domain. `bookings` does: alongside `booking_queries`/`booking_converter`
 (plus `booking_guest_converter.py` for the guests read), the add-on flows live
 in `addon_queries.py` (the `sales` add-ons query + raw node shapes) and
-`addon_converter.py` (raw node → the internal `AddonItem` detail model and the
-clean public `BookingAddon`), and `payments_on_file_converter.py` maps the
+`addon_converter.py` (raw node → the detailed `AddonItem` model and the clean,
+grouped `BookingAddon`), and `payments_on_file_converter.py` maps the
 payments-on-file read.
 
 `bookings` carries a third sub-domain for **custom-field metadata** —
@@ -725,9 +726,18 @@ webhook alone — the session peek-auth token does not carry one
 (`PeekAuthTokenUser.id` is the acting **user**, not the account). A consumer that
 loses it cannot re-fetch it.
 
-The detailed `AddonItem` model (refids + reservation statuses) is **internal
-only** — consumers see just the grouped `BookingAddons`; the internal model
-exists solely so add/remove can build their mutation payloads.
+The detailed `AddonItem` / `AddonItemOption` models (refids + reservation
+statuses, every option kept, canceled included) live in
+`models/peek/booking_addon.py` and are exported (since 1.4.1). Add/remove use
+them to build their mutation payloads, and `BookingService.get_addon_items`
+returns them as-is; `list_addons` returns the clean, grouped `BookingAddons`.
+
+**Non-booking sale nodes.** `build_sales_query` selects `__typename` on every
+`sales` edge node. A purchase-date search sets no booking-type filter, so the
+connection also returns `SoldItem` (`SI-…`) nodes, which arrive as
+`{"__typename": "SoldItem"}` (or `{}`). `_is_booking_sale_node` filters them out
+in `get_by_id` and `_fetch_paginated` before `from_booking_node`, so they never
+become empty bookings.
 
 Recurring patterns inside services:
 - **Cursor pagination** is handled internally and transparently — e.g.

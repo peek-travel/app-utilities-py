@@ -22,7 +22,6 @@ def node(display_id: str, id_: str, for_booking_id: str | None = None) -> dict[s
         "forBookingId": for_booking_id,
         "reservationStatus": "CONFIRMED",
         "purchasedAt": "2026-01-02T10:00:00",
-        "purchasedAtUtc": "2026-01-02T18:00:00",
     }
 
 

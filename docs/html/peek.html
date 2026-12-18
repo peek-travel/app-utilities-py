@@ -468,7 +468,7 @@ render({
    obtain:"PeekAccessService.get_booking_service(integrator=None)",
    notes:[
      "<b>Integrator:</b> the <code>integrator</code> that scopes <code>get_meta_data</code> and the <code>set_meta_data_…</code> writes is configured once when you obtain the service, via <code>PeekAccessService.get_booking_service(integrator=None)</code> — it is not a per-call argument. <b>Do not set it</b> unless Peek engineering created a custom integrator id for this integration.",
-     "<b>PII gating:</b> when <code>full_customer_access</code> is <code>False</code>, <code>get_payments_on_file</code>, <code>make_payment</code>, <code>refund</code>, <code>create_invoice_link</code>, <code>add_addon</code>, <code>remove_addon</code> raise <code>PiiAccessDisabledError</code> before any network call. Reads/mutations (<code>get_by_id</code>, <code>get_guests</code>, <code>get_meta_data</code>, <code>cancel</code>, <code>append_note</code>, <code>set_checkin_status</code>, <code>update_custom_status</code>, the <code>set_meta_data_…</code> writers, <code>list_addons</code>) and <code>create</code> (incl. <code>mark_as_paid</code>) remain available; PII fields are simply never requested for reads.",
+     "<b>PII gating:</b> when <code>full_customer_access</code> is <code>False</code>, <code>get_payments_on_file</code>, <code>make_payment</code>, <code>refund</code>, <code>create_invoice_link</code>, <code>add_addon</code>, <code>remove_addon</code> raise <code>PiiAccessDisabledError</code> before any network call. Reads/mutations (<code>get_by_id</code>, <code>get_guests</code>, <code>get_meta_data</code>, <code>cancel</code>, <code>append_note</code>, <code>set_checkin_status</code>, <code>update_custom_status</code>, the <code>set_meta_data_…</code> writers, <code>list_addons</code>, <code>get_addon_items</code>) and <code>create</code> (incl. <code>mark_as_paid</code>) remain available; PII fields are simply never requested for reads.",
      "<b>Id validation:</b> every booking id is checked (must be <code>b_[a-z0-9]+</code> or <code>B-[A-Z0-9]+</code>) and order ids likewise (<code>o_…</code>/<code>O-…</code>) <i>before</i> normalization, raising <code>ValueError</code>; then the id is normalized — lowercased and <code>-</code>→<code>_</code> — so <code>B-ABC123</code> and <code>b_abc123</code> resolve to the same booking."
    ],
    methods:[
@@ -493,6 +493,7 @@ render({
      {name:"make_payment",pii:true,sig:"async def make_payment(self, payment: MakePaymentInput) -&gt; MakePaymentResult",desc:"Charges a booking.",notes:"Validates: <code>payment_source_id</code> starts with <code>ps_</code> or is <code>cash/cash</code>/<code>custom/other</code>/<code>custom/voucher</code>; <code>amount</code> numeric; <code>currency</code> 3-letter uppercase; <code>idempotency_key</code> non-empty; booking id valid. Resolves the order + source via payments-on-file. Raises <code>ValueError</code> when the booking/source is not found or the charge fails."},
      {name:"refund",pii:true,sig:"async def refund(self, refund: RefundInput) -&gt; RefundResult",desc:"Refunds a booking payment.",notes:"Validates <code>payment_id</code> starts with <code>pmt_</code>, amount/currency/idempotency key, booking id. Raises <code>ValueError</code> when the booking/payment is not found or the refund fails."},
      {name:"create_invoice_link",pii:true,sig:"async def create_invoice_link(self, booking_id: str) -&gt; InvoiceLinkResult",desc:"Creates an invoice link for the booking's order.",notes:"Raises <code>ValueError</code> when the booking/order is not found or link creation fails."},
+     {name:"get_addon_items",sig:"async def get_addon_items(self, booking_id: str) -&gt; list[AddonItem]",desc:"Detailed add-on items on a booking, before grouping. The list has item and option refids and reservation statuses, and keeps every option (including canceled).",notes:"Validates the booking id; raises <code>ValueError</code> when the booking is not found or multiple bookings match."},
      {name:"list_addons",sig:"async def list_addons(self, booking_id: str) -&gt; BookingAddons",desc:"Add-ons on a booking, grouped by add-on item.",notes:"Validates the booking id; raises <code>ValueError</code> when the booking is not found or multiple bookings match."},
      {name:"add_addon",pii:true,sig:"async def add_addon(self, booking_id: str, addon: AddAddonInput) -&gt; BookingAddonsMutationResult",desc:"Adds an add-on (create quote from order → update quote → amend order).",notes:"<code>quantity</code> must be a positive-integer string; <code>addon_option_id</code> is required. Resolves the parent item via the product service (concurrently with the booking's add-on read); reuses a non-canceled add-on's item refid. Raises <code>ValueError</code> on a missing option id, invalid quantity, add-on not found, or any mutation failure."},
      {name:"remove_addon",pii:true,sig:"async def remove_addon(self, booking_id: str, addon: AddAddonInput) -&gt; BookingAddonsMutationResult",desc:"Removes (cancels) add-on options.",notes:"Same three mutations with cancellation variables; cancels up to <code>quantity</code> confirmed options; marks the parent canceled only when all its options are canceled. Raises <code>ValueError</code> when no matching confirmed option is found."},
@@ -1440,6 +1441,27 @@ render({
     {name:"currency",type:"str",n:false,desc:"ISO 4217 currency code (e.g. <code>USD</code>)."},
     {name:"formatted",type:"str",n:false,desc:"Human-formatted amount (e.g. <code>$50.00</code>)."}
    ]},
+  {name:"AddonItem",kind:"dataclass",file:"src/peek_app_utilities/models/peek/booking_addon.py",desc:"A detailed add-on item on a booking, before grouping. One entry per booking item, with refids and reservation statuses. Every option stays in the list. Returned by <code>get_addon_items</code>.",
+   fields:[
+    {name:"booking_id",type:"str",n:false,desc:"Booking id."},
+    {name:"display_id",type:"str",n:false,desc:"Human-facing display id."},
+    {name:"order_id",type:"str",n:false,desc:"Order id."},
+    {name:"total",type:"Money | None",n:true,desc:"Line-item total for this add-on item, when present."},
+    {name:"booking_quote_refid",type:"str",n:false,desc:"Booking quote refid."},
+    {name:"booking_quote_reservation_status",type:"str",n:false,desc:"Booking quote reservation status (e.g. <code>CONFIRMED</code>, <code>CANCELED</code>)."},
+    {name:"addon_item_options",type:"list[AddonItemOption]",n:false,desc:"Options on this item, one entry per unit (never grouped)."}
+   ]},
+  {name:"AddonItemOption",kind:"dataclass",file:"src/peek_app_utilities/models/peek/booking_addon.py",desc:"One add-on option on a booking, with the refids and reservation statuses that identify it.",
+   fields:[
+    {name:"item_id",type:"str",n:false,desc:"Add-on item id."},
+    {name:"option_id",type:"str",n:false,desc:"Add-on item option id."},
+    {name:"item_name",type:"str",n:false,desc:"Add-on item name."},
+    {name:"option_name",type:"str",n:false,desc:"Add-on item option name."},
+    {name:"option_refid",type:"str",n:false,desc:"Item option refid."},
+    {name:"option_reservation_status",type:"str",n:false,desc:"Item option reservation status (e.g. <code>CONFIRMED</code>, <code>CANCELED</code>)."},
+    {name:"item_reservation_status",type:"str",n:false,desc:"Parent item reservation status."},
+    {name:"item_refid",type:"str",n:false,desc:"Parent item refid."}
+   ]},
   {name:"BookingAddonOption",kind:"dataclass",file:"src/peek_app_utilities/models/peek/booking_addon.py",desc:"A live option on a booking add-on.",
    fields:[
     {name:"addon_option_id",type:"str",n:false,desc:"Item option id."},
@@ -1462,8 +1484,7 @@ render({
     {name:"option_quantities",type:"list[SoldItemOptionQuantity]",n:false,desc:"Per-option quantities sold."},
     {name:"for_booking_id",type:"str | None",n:true,desc:"Parent booking (<code>B-…</code>) when this is an add-on; <code>None</code> for a standalone sale."},
     {name:"reservation_status",type:"str",n:false,desc:"Reservation lifecycle status."},
-    {name:"purchased_at",type:"str",n:false,desc:"Purchase time, account-local (ISO datetime)."},
-    {name:"purchased_at_utc",type:"str",n:false,desc:"Purchase time, UTC (ISO datetime)."},
+    {name:"purchased_at",type:"str",n:false,desc:"Purchase time in the account's local zone (ISO datetime). A SoldItem has no separate UTC time. To get UTC, convert this value in your code."},
     {name:"value",type:"SoldItemValue | None",n:true,desc:"Total value — the reconciliation figure."},
     {name:"balance",type:"SoldItemValue | None",n:true,desc:"Outstanding balance."},
     {name:"order",type:"SoldItemOrder | None",n:true,desc:"Order wrapper carrying the channel/reseller snapshot."},

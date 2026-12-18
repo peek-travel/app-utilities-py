@@ -86,14 +86,30 @@ class RateLimitError(AppUtilitiesError):
         super().__init__(message)
 
 
+def _build_graphql_error_message(graphql_errors: Any) -> str:
+    """Builds the :class:`PeekGraphQLError` message, appending the first GraphQL
+    error's ``message`` when present (e.g. ``GraphQL request failed: Field "types"
+    is not defined by type "SalesFilter"``). The full ``errors`` list is still kept
+    on ``.graphql_errors``; this only surfaces the most useful line on the message,
+    which is what a connector typically logs."""
+    first = graphql_errors[0] if isinstance(graphql_errors, list) and graphql_errors else None
+    raw = first.get("message") if isinstance(first, dict) else None
+    detail = raw.strip() if isinstance(raw, str) else ""
+    return f"{_DEFAULT_GRAPHQL_MESSAGE}: {detail}" if detail else _DEFAULT_GRAPHQL_MESSAGE
+
+
 class PeekGraphQLError(AppUtilitiesError):
     """A GraphQL response carried an ``errors`` array.
 
-    The raw errors are preserved on :attr:`graphql_errors` for inspection.
+    The raw errors are preserved on :attr:`graphql_errors` for inspection, and the
+    first error's message is appended to the exception message so a log line
+    names the real cause instead of a generic "GraphQL request failed".
     """
 
-    def __init__(self, graphql_errors: list[Any], message: str = _DEFAULT_GRAPHQL_MESSAGE) -> None:
-        super().__init__(message)
+    def __init__(self, graphql_errors: list[Any], message: str | None = None) -> None:
+        super().__init__(
+            message if message is not None else _build_graphql_error_message(graphql_errors)
+        )
         self.graphql_errors: list[Any] = graphql_errors
 
 

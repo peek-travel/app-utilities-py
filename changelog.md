@@ -17,6 +17,56 @@ see the TypeScript package's `changelog.md`.
 
 ---
 
+## 1.4.1
+
+### `StandaloneAddOnSalesService.search_by_time_range` now works `[fix]`
+
+- **What:** every call to `search_by_time_range` failed with `PeekGraphQLError`.
+  The read now returns the standalone sales for the range. The
+  `StandaloneAddOnSale` model loses the `purchased_at_utc` field. A standalone
+  sale carries no UTC purchase time, so the field never held a value.
+- **Why:** the read requested a field that does not exist on a standalone sale.
+  The API rejected the request before it returned any data.
+- **Caller action:** for the local purchase time, use `purchased_at`. To get
+  UTC, convert `purchased_at` in your code. Remove any use of `purchased_at_utc`
+  on a `StandaloneAddOnSale`.
+
+### `BookingService.search_by_time_range` no longer returns empty bookings `[fix]`
+
+- **What:** a purchase-date search returned some empty booking objects together
+  with the real bookings. Each empty object had an empty `booking_id` and
+  `display_id`. The search now returns only real bookings.
+- **Why:** a purchase-date search returns every sale type in the range, which
+  includes standalone sales. A standalone sale is not a booking, so it became an
+  empty booking object.
+- **Caller action:** none. You can remove any code that filters out empty
+  bookings.
+
+### `PeekGraphQLError` message names the first GraphQL error `[fix]`
+
+- **What:** the message was always `GraphQL request failed`. It now adds the
+  first GraphQL error message, for example `GraphQL request failed: Field "x" is
+  not defined by type "Y"`. The raw errors stay on `.graphql_errors`.
+- **Why:** the generic message hid the cause and made a failure hard to find.
+- **Caller action:** none. If your code matches the exact old message text,
+  update that match.
+
+### `BookingService.get_addon_items` returns detailed add-on items `[additive]`
+
+- **What:** `BookingService` gains the `get_addon_items(booking_id)` method. The
+  method returns a `list[AddonItem]`. Each `AddonItem` gives the detailed add-on
+  data for one booking item. It keeps the item refid, the option refids, the
+  reservation statuses, and every option. A canceled option stays in the list.
+  The `list_addons` method still returns the clean, grouped add-ons. The package
+  now exports the `AddonItem` and `AddonItemOption` types.
+- **Why:** a caller needs the detailed add-on data that `list_addons` removes.
+- **Caller action:** none for the current behavior. To read the detailed items,
+  call `get_addon_items`. The method does not need `full_customer_access`. The
+  method raises `ValueError` for no booking or for more than one booking, the
+  same as `list_addons`.
+
+---
+
 ## 1.4.0
 
 ### `BookingService.create` accepts a `reseller_id` `[additive]`

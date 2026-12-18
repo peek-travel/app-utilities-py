@@ -37,7 +37,6 @@ def _build_sold_item_fields(full_customer_access: bool) -> str:
       forBookingId
       reservationStatus
       purchasedAt
-      purchasedAtUtc
       itemSnapshot {{ id legacyId name }}
       optionQuantities {{
         quantity
@@ -134,7 +133,6 @@ class SoldItemNode(TypedDict, total=False):
     forBookingId: str | None
     reservationStatus: str
     purchasedAt: str
-    purchasedAtUtc: str
     itemSnapshot: SoldItemSnapshotNode | None
     optionQuantities: list[SoldItemOptionQuantityNode] | None
     value: SoldItemMoneyNode | None

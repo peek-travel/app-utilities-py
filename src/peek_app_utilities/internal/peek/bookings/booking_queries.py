@@ -37,6 +37,7 @@ def build_sales_query(node_body: str) -> str:
         pageInfo {{ endCursor hasNextPage }}
         edges {{
           node {{
+            __typename
             {node_body}
           }}
         }}
