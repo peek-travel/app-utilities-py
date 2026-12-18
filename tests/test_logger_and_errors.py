@@ -1,4 +1,5 @@
 import logging
+from typing import Any
 
 import pytest
 
@@ -74,7 +75,28 @@ def test_error_defaults_and_attributes():
 
     gql = PeekGraphQLError([{"message": "bad"}])
     assert gql.graphql_errors == [{"message": "bad"}]
-    assert str(gql) == "GraphQL request failed"
+    assert str(gql) == "GraphQL request failed: bad"
+
+
+def test_peek_graphql_error_appends_the_first_error_message():
+    errors = [
+        {"message": 'Field "types" is not defined by type "SalesFilter"'},
+        {"message": "second error"},
+    ]
+    error = PeekGraphQLError(errors)
+    assert (
+        str(error) == 'GraphQL request failed: Field "types" is not defined by type "SalesFilter"'
+    )
+    assert error.graphql_errors is errors
+
+
+@pytest.mark.parametrize("errors", [[], [{"no_message": True}], [{"message": "   "}], ["x"]])
+def test_peek_graphql_error_falls_back_to_the_base_message(errors: list[Any]):
+    assert str(PeekGraphQLError(errors)) == "GraphQL request failed"
+
+
+def test_peek_graphql_error_honours_an_explicit_message():
+    assert str(PeekGraphQLError([{"message": "ignored"}], "custom")) == "custom"
 
     http = PeekHttpError(404, "https://x/y", "Not Found")
     assert (http.status_code, http.url, http.body) == (404, "https://x/y", "Not Found")

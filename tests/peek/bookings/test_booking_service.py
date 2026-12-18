@@ -28,6 +28,8 @@ from peek_app_utilities.models.peek.booking import (
     CustomQuestionAnswerInput,
 )
 from peek_app_utilities.models.peek.booking_addon import (
+    AddonItem,
+    AddonItemOption,
     BookingAddon,
     BookingAddonOption,
     BookingAddons,
@@ -148,6 +150,14 @@ class TestGetById:
         service, _ = make_service(gql.queue(listing([])))
         assert await service.get_by_id("b_missing") is None
 
+    async def test_returns_none_when_the_matched_node_is_not_a_booking(
+        self, gql: FakeGraphQLClient
+    ):
+        service, _ = make_service(
+            gql.queue(listing([{"__typename": "SoldItem", "id": "si_1", "displayId": "SI-1"}]))
+        )
+        assert await service.get_by_id("b_1") is None
+
     async def test_passes_read_options_through_to_the_query(self, gql: FakeGraphQLClient):
         service, _ = make_service(gql.queue(listing([NODE])))
         booking = await service.get_by_id(
@@ -190,6 +200,30 @@ class TestBookingIdValidation:
 
 
 class TestSearch:
+    async def test_skips_non_booking_nodes_in_a_purchase_date_search(self, gql: FakeGraphQLClient):
+        # A purchase-date search returns every sale type in the range. A SoldItem
+        # arrives as {"__typename": "SoldItem"}, and a legacy mismatch as {} — both
+        # must be dropped, not converted into empty bookings.
+        gql.queue(
+            listing(
+                [
+                    {**NODE, "__typename": "Booking"},
+                    {"__typename": "SoldItem", "id": "si_1", "displayId": "SI-1"},
+                    {},
+                ]
+            )
+        )
+        service, _ = make_service(gql)
+
+        bookings = await service.search_by_time_range(
+            BookingTimeRangeSearch(
+                start="2026-07-01T00:00:00Z", end="2026-07-28T00:00:00Z", search_by="purchaseDate"
+            )
+        )
+
+        assert [b.booking_id for b in bookings] == ["b_1"]
+        assert "__typename" in gql.calls[0].query
+
     async def test_paginates_a_time_range_search_and_builds_purchase_date_filter(
         self, gql: FakeGraphQLClient
     ):
@@ -1276,6 +1310,70 @@ class TestListAddons:
         service, _ = make_service(gql)
         with pytest.raises(ValueError, match="bookingId is required"):
             await service.list_addons("  ")
+
+
+class TestGetAddonItems:
+    async def test_returns_detailed_items_before_grouping_keeping_canceled_options(
+        self, gql: FakeGraphQLClient
+    ):
+        gql.queue(
+            sales_addons(
+                [
+                    addon_booking_node(
+                        [
+                            item_node(
+                                [
+                                    option_node(refid="or-1"),
+                                    option_node(refid="or-2", reservationStatus="CANCELED"),
+                                ]
+                            )
+                        ]
+                    )
+                ]
+            )
+        )
+        service, _ = make_service(gql)
+
+        def option(refid: str, status: str) -> AddonItemOption:
+            return AddonItemOption(
+                item_id="item-1",
+                option_id="opt-1",
+                item_name="Safety Gear",
+                option_name="Helmet",
+                option_refid=refid,
+                option_reservation_status=status,
+                item_reservation_status="CONFIRMED",
+                item_refid="ir-1",
+            )
+
+        assert await service.get_addon_items("B-1") == [
+            AddonItem(
+                booking_id="b_1",
+                display_id="B-1",
+                order_id="o_1",
+                total=ADDON_MONEY_MODEL,
+                booking_quote_refid="bq-1",
+                booking_quote_reservation_status="CONFIRMED",
+                addon_item_options=[option("or-1", "CONFIRMED"), option("or-2", "CANCELED")],
+            )
+        ]
+
+    async def test_requires_a_booking_id(self, gql: FakeGraphQLClient):
+        service, _ = make_service(gql)
+        with pytest.raises(ValueError, match="bookingId is required"):
+            await service.get_addon_items("  ")
+
+    async def test_raises_when_the_booking_is_not_found(self, gql: FakeGraphQLClient):
+        service, _ = make_service(gql.queue(sales_addons([])))
+        with pytest.raises(ValueError, match="Booking not found"):
+            await service.get_addon_items("B-1")
+
+    async def test_raises_when_more_than_one_booking_matches(self, gql: FakeGraphQLClient):
+        service, _ = make_service(
+            gql.queue(sales_addons([addon_booking_node([]), addon_booking_node([])]))
+        )
+        with pytest.raises(ValueError, match="Expected exactly one booking"):
+            await service.get_addon_items("B-1")
 
 
 class TestIncludeAddons:

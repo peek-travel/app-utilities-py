@@ -114,6 +114,8 @@ from peek_app_utilities.models.peek.booking import (
     Ticket,
 )
 from peek_app_utilities.models.peek.booking_addon import (
+    AddonItem,
+    AddonItemOption,
     BookingAddon,
     BookingAddonOption,
     BookingAddons,
@@ -305,6 +307,8 @@ __all__ = [
     "ActivityOverrides",
     "ActivityTicket",
     "AddAddonInput",
+    "AddonItem",
+    "AddonItemOption",
     "AdminAccountRequiredError",
     "Agent",
     "AppUtilitiesError",

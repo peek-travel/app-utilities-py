@@ -130,7 +130,7 @@ which sets `mode="v2"` for you.
 | `get_daily_note_service()` | `get_today()`, `update(note)` |
 | `get_availability_service()` | `get_availability_times(query)` |
 | `get_membership_service()` | `get_all()`, `purchase(input)` |
-| `get_booking_service(integrator=None)` | `get_by_id()`, `search_by_time_range()`, `search_by_timeslot()`, `get_guests()`, `get_meta_data()`, `set_meta_data_*()` (8 field setters), `get_payments_on_file()`, `append_note()`, `set_checkin_status()`, `update_custom_status()`, `cancel()`, `make_payment()`, `refund()`, `create_invoice_link()`, `list_addons()`, `add_addon()`, `remove_addon()`, `create()` |
+| `get_booking_service(integrator=None)` | `get_by_id()`, `search_by_time_range()`, `search_by_timeslot()`, `get_guests()`, `get_meta_data()`, `set_meta_data_*()` (8 field setters), `get_payments_on_file()`, `append_note()`, `set_checkin_status()`, `update_custom_status()`, `cancel()`, `make_payment()`, `refund()`, `create_invoice_link()`, `list_addons()`, `get_addon_items()`, `add_addon()`, `remove_addon()`, `create()` |
 | `get_review_service()` | `get_reviews(product_id, review_count=50, review_offset=0)`, `get_all_review_summaries()` |
 | `get_custom_question_service()` | `get_all()` — every custom question defined on the account, across all activities (`order` is `0` and `is_required` is `False`; definitions, not answers) |
 | `get_seatmap_service()` | `get_seatmap_for_product(product_id)` — every seating map on an activity (zones, sections, tables, seats); `get_seatmap_ids_for_product(product_id)` — just each map's `id`/`name`; `get_seat_map_assignments(product_id, range_start, range_end)` — the maps with per-seat occupancy over a datetime range; `assignable_bookings(product_id, range_start, range_end)` — confirmed bookings overlapping the range with their seat-assignable tickets; `assign_tickets_to_seats(assignments)` — bulk ticket→seat assignment (`SUCCESS`/`PARTIAL`/`FAILED`); `delete_seat_assignments(assignment_ids)` — clear seats by `asa_…` id |
@@ -240,7 +240,9 @@ raises on its own):
 - `RateLimitError` — HTTP 429 after the configured `retry_delays_ms` backoff was
   exhausted. Carries `.status_code == 429`.
 - `PeekGraphQLError` — the response contained a GraphQL `errors` array (a
-  resolver-level failure), preserved on `.graphql_errors`.
+  resolver-level failure), preserved on `.graphql_errors`. The message adds the
+  first error message, for example `GraphQL request failed: Field "x" is not
+  defined by type "Y"`.
 - `PeekHttpError` — the Peek API returned a non-2xx status (other than 418/429)
   with no GraphQL `errors` array — a transport-level failure such as `401`
   (auth/secret wrong), `404` (wrong app id / not provisioned), or `5xx`. Carries

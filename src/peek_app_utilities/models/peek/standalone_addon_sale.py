@@ -112,9 +112,9 @@ class StandaloneAddOnSale:
     """Reservation lifecycle status."""
 
     purchased_at: str
-    """Purchase time in the account's local zone (ISO datetime)."""
-    purchased_at_utc: str
-    """Purchase time in UTC (ISO datetime)."""
+    """Purchase time in the account's local zone (ISO datetime). A ``SoldItem``
+    carries no separate UTC purchase time, so convert this client-side if you
+    need UTC."""
 
     value: SoldItemValue | None
     """Total value — the reconciliation figure (mirrors ``Booking.value.total``)."""
