@@ -17,7 +17,7 @@ see the TypeScript package's `changelog.md`.
 
 ---
 
-## Unreleased
+## 1.4.1
 
 ### `StandaloneAddOnSalesService.search_by_time_range` now works `[fix]`
 

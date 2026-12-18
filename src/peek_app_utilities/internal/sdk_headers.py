@@ -19,7 +19,7 @@ SDK_HEADER_NAME: Final = "x-peek-sdk"
 
 _SDK_PLATFORM: Final = "py"
 
-SDK_VERSION: Final = "1.4.0"
+SDK_VERSION: Final = "1.4.1"
 """Must equal ``project.version`` in ``pyproject.toml``."""
 
 SDK_HEADER_VALUE: Final = f"{_SDK_PLATFORM}-{SDK_VERSION}"
@@ -29,6 +29,6 @@ _SDK_QUERY_PARAM: Final = "sdk"
 
 SDK_QUERY_STRING: Final = f"{_SDK_QUERY_PARAM}={SDK_HEADER_VALUE}"
 """The SDK identification query string appended to every outbound Peek GraphQL
-request URL (e.g. ``sdk=py-1.4.0``), so the downstream platform can attribute
+request URL (e.g. ``sdk=py-1.4.1``), so the downstream platform can attribute
 traffic from the URL as well as the :data:`SDK_HEADER_NAME` header. Carries the
 same ``py-<version>`` value as that header, in a single param."""
